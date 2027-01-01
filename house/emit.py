@@ -1,0 +1,175 @@
+# fitted blocks -> the measured-house spec that roof.js / house3d.js draw. x left to right from the street, y back from it, feet.
+import math,numpy as np,fit
+from fit import Block,half,top
+from shapely.geometry import Point,LineString,Polygon,box
+from shapely.ops import unary_union,nearest_points
+from shapely.affinity import translate
+from shapely import contains_xy
+IN=1.1; r1=lambda v:round(float(v),1); r2=lambda v:round(float(v),2)
+def turn(b,k): # quarter turns
+    for _ in range(k): b=Block([(-p[1],p[0],p[2]) for p in b.P],[-b.r[3],b.r[0],-b.r[1],b.r[2]],b.a)
+    return b
+def polys(g): return [] if g.is_empty else [g] if g.geom_type=='Polygon' else [q for q in getattr(g,'geoms',[]) for q in polys(q)]
+def rough(F,poly):
+    """Points too few or too tangled: one hip roof over the outline, at the height and pitch the points do show."""
+    P=F['outline'] if F else poly; c=P.centroid; w=P.bounds; W,H=w[2]-w[0],w[3]-w[1]; k=math.sqrt(P.area/max(1,W*H)); W*=k; H*=k; s=.5; e=10
+    if F:
+        m=contains_xy(P.buffer(-2),F['x'],F['y'])&F['flat']
+        if m.sum()>20: z=F['z'][m]; e=float(np.clip(np.percentile(z,8)-1,8.5,24)); s=float(np.clip((np.percentile(z,97)-e)/(min(W,H)/2),.25,.9))
+    x0,x1,y0,y1=c.x-W/2-1,c.x+W/2+1,c.y-H/2-1,c.y+H/2+1
+    return [Block([(s,0,e-s*x0),(-s,0,e+s*x1),(0,s,e-s*y0),(0,-s,e+s*y1)],[x0,y0,x1,y1])]
+def facets(bl):
+    out=[]
+    for i,b in enumerate(bl):
+        for j,p in enumerate(b.P):
+            d=b.poly()
+            for q in b.P:
+                if q is not p: d=d.intersection(half(p,q))
+            for k,o in enumerate(bl):
+                if k==i or d.is_empty: continue
+                h=o.poly()
+                for q in o.P: h=h.intersection(half(p+np.array([0,0,.02 if k>i else -.02]),q))
+                if h.area>.3: d=d.difference(h)
+            d=d.buffer(-.25,join_style=2).buffer(.25,join_style=2)
+            for g in polys(d):
+                if g.area<5: continue
+                todo=[g]
+                while todo: # no holes: cut through them
+                    g=todo.pop()
+                    if g.interiors:
+                        c=g.interiors[0].centroid; B=g.bounds; todo+=polys(g.intersection(box(B[0]-1,B[1]-1,c.x,B[3]+1)))+polys(g.intersection(box(c.x,B[1]-1,B[2]+1,B[3]+1)))
+                    elif g.area>=5: out.append(dict(b=i,p=p,g=Polygon(g.exterior).simplify(.12)))
+    return out
+def build(F,poly,road,info):
+    bl=F['blocks'] if F and not info['rough'] else rough(F,poly); th=F['th'] if F else 0; rot=F['rot'] if F else (lambda x,y,t=0:(x,y)); gz=F['ground'] if F else (lambda u,v:np.zeros(np.size(u)))
+    U=unary_union([b.poly() for b in bl]); c=U.centroid; k=0
+    if road is not None:
+        q=nearest_points(road,Point(*rot(c.x,c.y,th)))[0]; dx,dy=rot(q.x,q.y); a=math.atan2(dy-c.y,dx-c.x); w=U.bounds; side2=[w[2]-w[0],w[3]-w[1]]; big=max(side2); k=max(range(4),key=lambda k:math.cos(a+k*math.pi/2+math.pi/2)+.4*side2[k%2]/big); dist=math.hypot(dx-c.x,dy-c.y)
+    else: dist=60
+    k=(k+info.get('turn',0))%4; bl=[turn(b,k) for b in bl]; x0=min(b.poly().bounds[0] for b in bl); y0=min(b.poly().bounds[1] for b in bl)
+    for b in bl: b.P=[np.array([p[0],p[1],p[2]+p[0]*x0+p[1]*y0]) for p in b.P]; sx,sy=b.own(x0,y0); b.r=[b.r[0]-sx,b.r[1]-sy,b.r[2]-sx,b.r[3]-sy]
+    def back(x,y): # drawing -> fitted frame
+        x,y=np.asarray(x,float)+x0,np.asarray(y,float)+y0
+        for _ in range(k): x,y=y,-x
+        return x,y
+    L=max(b.poly().bounds[2] for b in bl); W=max(b.poly().bounds[3] for b in bl); main=max([b for b in bl if not b.a] or bl,key=lambda b:b.area()*(1+.02*float(b.z(*b.at((b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2)))))
+    G=lambda x,y:gz(*back(x,y)); g0=float(np.mean(G(np.linspace(main.r[0]+2,main.r[2]-2,5),np.full(5,main.r[1]-1))))
+    for b in bl: b.P=[np.array([p[0],p[1],p[2]-g0]) for p in b.P]
+    gnd=lambda x,y:G(x,y)-g0
+    low=lambda b:min(float(b.z(x,y)) for x,y in b.corners()); wall=round(low(main),2); fs=facets(bl)
+    main_r=max(float(b.z(*b.at(x,y))) for b in bl for x in np.linspace(b.r[0],b.r[2],25) for y in np.linspace(b.r[1],b.r[3],25))
+    z=lambda p,x,y:p[0]*x+p[1]*y+p[2]; side={(0,1):'front',(0,-1):'back',(1,0):'left',(-1,0):'right'}; out=[]; names={}
+    for n,f in enumerate(fs):
+        p=f['p']; s=math.hypot(p[0],p[1]); pd=p if not bl[f['b']].a or s<.05 else ((p[0],0) if abs(p[0])>abs(p[1]) else (0,p[1])); d=side.get((int(np.sign(pd[0])) if abs(pd[0])>.03 else 0,int(np.sign(pd[1])) if abs(pd[1])>.03 else 0),'flat'); b=bl[f['b']]; f['id']='s%d'%n; who='House' if b is main else 'Roof %d'%(f['b']+1)
+        out.append(dict(id=f['id'],name=f'{who}, {d}',pts=[[r2(x),r2(y),r2(z(p,x,y)-wall)] for x,y in f['g'].exterior.coords[:-1]],group='main' if b is main else 'b%d'%f['b'],pitch=r1(s*12)))
+    edges=[]
+    for n,f in enumerate(fs):
+        C=list(f['g'].exterior.coords); ccw=f['g'].exterior.is_ccw
+        for (ax,ay),(bx,by) in zip(C,C[1:]):
+            l=math.hypot(bx-ax,by-ay)
+            if l<.8: continue
+            nx,ny=(by-ay)/l,-(bx-ax)/l
+            if not ccw: nx,ny=-nx,-ny
+            run=[] # a side can border more than one thing, so look every foot
+            m=max(1,int(l/1.0))
+            for i in range(m):
+                t=(i+.5)/m; x,y=ax+(bx-ax)*t,ay+(by-ay)*t; px,py=x+nx*.35,y+ny*.35; zz=z(f['p'],x,y); hit=None
+                for q,o in enumerate(fs):
+                    if q!=n and o['g'].distance(Point(px,py))<.12:
+                        h=z(o['p'],px,py)
+                        if hit is None or h>hit[1]: hit=(q,h)
+                dz=abs(z(f['p'],bx,by)-z(f['p'],ax,ay))/l; level=dz<.06
+                if hit is not None and 1<zz-hit[1]<3.5 and bl[f['b']].a!=bl[fs[hit[0]]['b']].a: k2=(None,None) # roofs at an angle brush past each other here
+                elif hit is None or hit[1]<zz-1: k2=('eave' if level else 'rake',None)
+                elif hit[1]>zz+1: k2=('step',None)
+                else:
+                    o=fs[hit[0]]; up=z(f['p'],px,py)>z(o['p'],px,py)+.005; k2=((('ridge' if level else 'hip') if up else 'valley'),hit[0]) 
+                    if np.allclose(f['p'],o['p'],atol=.05): k2=(None,None)
+                run.append(k2)
+            i=0
+            while i<m:
+                j=i
+                while j<m and run[j]==run[i]: j+=1
+                t,o=run[i]
+                if t and (o is None or o>n) and (j-i)*l/m>=1.2:
+                    pt=lambda u:[r2(ax+(bx-ax)*u),r2(ay+(by-ay)*u),r2(z(f['p'],ax+(bx-ax)*u,ay+(by-ay)*u)-wall)]
+                    edges.append(dict(type=t,a=pt(i/m),b=pt(j/m),facets=[f['id']]+([fs[o]['id']] if o is not None else [])))
+                i=j
+    # walls: each block's four sides, tucked in under its roof; doors and windows are guesses
+    walls=[];boards=[];open_=[];paved=[];bushes=[]; nx=27; GX,GY,ST=-104+L/2,-104+W/2,8; gx,gy=np.meshgrid(GX+np.arange(nx)*ST,GY+np.arange(nx)*ST); gg=gnd(gx,gy).ravel(); gg=np.clip(gg,-25,40)
+    FL=1.1; rects=[[b.r[0]+IN,b.r[1]+IN,b.r[2]-IN,b.r[3]-IN] for b in bl]; garage=[]
+    for i,b in enumerate(bl):
+        w,d=b.r[2]-b.r[0],b.r[3]-b.r[1]
+        if b is not main and low(b)<13 and w>=12 and d>=17 and w*d<1100 and abs(b.poly().bounds[1]-main.r[1])<26 and not garage and b.poly().bounds[1]<W*.5: garage.append(i)
+    doors=0
+    for i,b in enumerate(bl):
+        q=rects[i]
+        if q[2]-q[0]<3 or q[3]-q[1]<3: continue
+        for n,a,e in (((0,-1),(q[0],q[1]),(q[2],q[1])),((0,1),(q[0],q[3]),(q[2],q[3])),((-1,0),(q[0],q[1]),(q[0],q[3])),((1,0),(q[2],q[1]),(q[2],q[3]))):
+            a,e=b.at(*a),b.at(*e); f0=n; n=(round(n[0]*math.cos(b.a)-n[1]*math.sin(b.a),4),round(n[1]*math.cos(b.a)+n[0]*math.sin(b.a),4)) if b.a else n; face=f0==(0,-1); l=math.hypot(e[0]-a[0],e[1]-a[1]); at=lambda t:(a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l); H=lambda t:float(b.z(*at(t)))-.5; cuts=[0,l]
+            for p in b.P:
+                for o in b.P:
+                    A=p-o; u0=A[0]*a[0]+A[1]*a[1]+A[2]; u1=A[0]*e[0]+A[1]*e[1]+A[2]
+                    if u0*u1<0: cuts.append(l*u0/(u0-u1))
+            cuts=sorted({round(t,2) for t in cuts}); prof=[cuts[0]]+[t for t in cuts[1:-1] if abs(H(t)-(H(t-.3)+H(t+.3))/2)>.01]+[cuts[-1]]
+            tt=np.linspace(0,l,9); gl=float(gnd([at(t)[0] for t in tt],[at(t)[1] for t in tt]).min()); nn=[n[0],n[1],0]; P3=lambda t,h:[r2(at(t)[0]),r2(at(t)[1]),r2(h)]
+            walls.append(dict(n=nn,k='wall',pts=[P3(0,FL),P3(l,FL)]+[P3(t,H(t)) for t in reversed(prof)])); walls.append(dict(n=nn,k='found',pts=[P3(0,min(gl,0)-1.5),P3(l,min(gl,0)-1.5),P3(l,FL),P3(0,FL)]))
+            def clear(t,w,z0,z1): # is this stretch of wall really outside, and in the open
+                for u in np.linspace(t-w/2,t+w/2,3):
+                    x,y=at(u); x+=n[0]*.6; y+=n[1]*.6
+                    for j,o in enumerate(bl):
+                        if j!=i and o.inside(x,y,.5-IN) and float(o.z(x,y))>z0-.3: return False
+                        if j!=i and o.inside(x,y) and z0-.3<float(o.z(x,y))<z1+1: return False
+                return min(H(t-w/2),H(t+w/2))>z1+.5
+            gt=float(np.median(gnd([at(t)[0] for t in tt],[at(t)[1] for t in tt]))); open1=lambda t,w,z0,z1,kind=None:open_.append(dict(n=list(n),at=[r2(at(t)[0]),r2(at(t)[1])],w=w,z0=r1(z0),z1=r1(z1),guess=1,**({'kind':kind} if kind else {})))
+            if i in garage and face:
+                m=max(1,int((l-1.5)//10.5)); m=min(m,3); h0=max(gt,-3)
+                S=[l*(s+.5)/m for s in range(m)]
+                if all(clear(s,8.6,h0+.2,h0+7.4) for s in S):
+                    for s in S: open1(s,9.4,h0+.1,h0+7.5,'garage')
+                    dr=min(dist*1.0,58); yy=a[1]
+                    for s in range(0 if b.a else 5): ya,yb=yy-(s+1)*dr/5,yy-s*dr/5-.15; gm=float(gnd([a[0]+l/2],[(ya+yb)/2])[0]); paved.append([r1(a[0]+.5),r1(ya),r1(e[0]-.5),r1(yb),r2(gm+.25)])
+                    continue
+            fl=max(1,min(4,int((low(b)+2.2)//9))); nw=max(1,int(l//9)); base=FL
+            for s in range(fl):
+                for h in range(nw):
+                    t=l*(h+.5)/nw; lo=base+s*9+2.6; hi=lo+4.5; roof=min(H(t-1.8),H(t+1.8))-.55
+                    if s==0 and hi>roof: hi=roof; lo=max(base+1.6,hi-4.2)
+                    if s==0 and face and b is main and not doors and h==nw//2 and clear(t,3.6,base,min(base+7.6,roof)):
+                        open1(t,4.2,base+.1,min(base+7.7,roof),'door'); doors=1; X=at(t); boards.append([r1(X[0]-3),r1(X[0]+3),r1(X[1]-4),r1(X[1]),-.8,1,'pave',1]); yy=X[1]-4
+                        for s2 in range(3): gm=float(gnd([X[0]],[yy-5-s2*10])[0]); paved.append([r1(X[0]-2),r1(yy-(s2+1)*min(10,dist/5)),r1(X[0]+2),r1(yy-s2*min(10,dist/5)-.15),r2(gm+.2)])
+                        continue
+                    if lo-gt<1.2 or hi-lo<2.4: continue
+                    if clear(t,3.4,lo,hi): open1(t,3.6,lo,hi)
+            if face and i not in garage:
+                for t in np.arange(2.5,l-1.5,3.6):
+                    x,y=at(t)
+                    if clear(t,2,0,2) : bushes.append([r1(x+n[0]*2.2+.3*math.sin(t*9)),r1(y+n[1]*2.2),r1(1.3+.35*math.sin(t*5))])
+    if not doors: # a wing covers the middle of the front: take the front-most wall that has room
+        c2=[o for o in open_ if o['n']==[0,-1] and o['z0']<5 and o.get('kind')!='garage']
+        if c2: o=min(c2,key=lambda o:(o['at'][1],abs(o['at'][0]-L/2))); o.update(kind='door',z0=FL+.1,z1=max(o['z1'],FL+6.9),w=4.2); boards.append([r1(o['at'][0]-3),r1(o['at'][0]+3),r1(o['at'][1]-4),r1(o['at'][1]),-.8,1,'pave',1]); bushes=[q for q in bushes if abs(q[0]-o['at'][0])>3.6 or abs(q[1]-o['at'][1])>6]
+    doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
+    size=math.hypot(L,W)*1.04
+    spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))
+    return spec
+def trees(A,back,rot,th,F,L,W,size,g0,paved):
+    """The lot's own tall trees, where the scan saw them. Ones that would hide the front are left out."""
+    if A is None or F is None: return []
+    R=size*.98; q=A[(A[:,3]!=2)&(A[:,3]!=7)&(A[:,3]!=18)&(A[:,3]!=6)]; gx,gy=np.meshgrid(np.arange(L/2-R,L/2+R,9),np.arange(W/2-R,W/2+R,9)); gx,gy=gx.ravel(),gy.ravel(); X,Y=rot(*back(gx,gy),th)
+    from scipy.spatial import cKDTree
+    t=cKDTree(q[:,:2]); out=[]; base=F['base']; fg=F['ground'](*back(gx,gy))
+    for i,n in enumerate(t.query_ball_point(np.c_[X,Y],5)):
+        if len(n)<12: continue
+        h=float(np.percentile(q[n,2],96))-base-fg[i]
+        if h<13 or h>110: continue
+        x,y=gx[i],gy[i]; dx=max(-x,x-L,0); dy=max(-y,y-W,0)
+        if math.hypot(dx,dy)<9 or math.hypot(x-L/2,y-W/2)>R: continue
+        if y<2 and -6<x<L+6: continue
+        if y<W*.6 and h>24 and dx<16: continue
+        if any(p[0]-4<x<p[2]+4 and p[1]-4<y<p[3]+4 for p in paved): continue
+        out.append((h,x,y))
+    out.sort(reverse=True); keep=[]
+    for h,x,y in out:
+        if all(math.hypot(x-k[0],y-k[1])>17 for k in keep): keep.append([r1(x),r1(y),r1(min(h,44 if y>W else 30))])
+        if len(keep)==6: break
+    return keep

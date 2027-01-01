@@ -1,1 +1,10 @@
-{ "$schema": "https://openapi.vercel.sh/vercel.json", "framework": null, "buildCommand": null, "outputDirectory": "public" }
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": null,
+  "outputDirectory": "public",
+  "regions": ["pdx1"],
+  "functions": {
+    "api/quote.py": { "maxDuration": 120, "excludeFiles": "{public,tools,node_modules}/**" }
+  }
+}
