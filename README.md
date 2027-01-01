@@ -12,6 +12,7 @@ A homeowner types an address, sees their own house in 3D, picks a shingle color,
 - **How close the sizes are:** on 13 buildings with a published EagleView or Roofr report, 15 of 18 scans that we call measured came within 5% and 12 within 3%. Two reports on one house differ by up to 1.5% themselves. `range` in the answer is the span the roof could really be, wider where the scan is thin.
 - **The fit's inner loops** are in C (`house/inner.c`, built to `house/inner.so` by the command at its top). If the built file can't load, numpy does the same sums, about half as fast. Set `SLOW=1` to try that.
 - **Check the measuring after a change:** `python tools/check_roofs.py` scans made-up houses of known size and compares.
+- **Check the screens after a change:** with the page running, `node tools/check_paths.js` (and `node tools/check_paths.js phone`) walks every way between the screens and makes sure each one starts clean.
 - **Run it here:** `pip install -r requirements.txt`, then `python tools/serve.py` and open http://localhost:3000.
 - **Refresh the map index:** `python house/idx.py`, then commit `house/index.json`. Map releases are deleted after about two months. If the saved one is gone the server makes a new index itself, which adds about 20 seconds or more to the first quote after it wakes up.
 

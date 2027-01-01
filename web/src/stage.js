@@ -242,6 +242,8 @@ window.Stage = function (host) {
   const clear = () => { if (trees) { scene.remove(trees); trees.geometry.dispose(); trees = null; } [mesh, land, lines].forEach(m => { if (m) { scene.remove(m); m.geometry.dispose(); } }); mesh = land = lines = null; };
   const line = (from, to, ms) => { const a = S.yaw.x * RAD; U.uDir.value.set(Math.cos(a), -Math.sin(a)); return tween('sweep', ms, k => { U.uSweep.value = from + (to - from) * smooth(k); }); };
   const day = (to, ms) => { const from = U.uDay.value; let told = false; return tween('day', ms, k => { U.uDay.value = from + (to - from) * smooth(k); if (!told && (!to || U.uDay.value > .42)) { told = true; host.dispatchEvent(new CustomEvent('light', { detail: to })); } if (to) U.uGrow.value = clamp((k - .25) / .75); }); };
+  /* whatever was still playing for the last house stops here */
+  const halt = (...more) => { dragging = false; cv.classList.remove('drag'); for (const k of ['in', 'out', 'sweep', 'swatch', ...more]) { const a = anims.get(k); if (a) { anims.delete(k); a.ok(); } } U.uSwatch.value = 1e5; };
   const api = {
     /* the giant words: text, the box they may fill, and the longest thing they will say so the size stays put */
     big(text, box) { if (box) { big = { ...big, ...box }; } if (text != null) said = text; write(); glide('big', said && big ? 1 : 0, 3); frame(); wake(); },
@@ -250,12 +252,13 @@ window.Stage = function (host) {
     room(r) { room = r; frame(); wake(); },
     color(list, now) { if (!now) { U.uB.value.forEach((c, i) => c.copy(U.uA.value[i])); } list.forEach((h, i) => U.uA.value[i].set(h)); if (now || !mesh) { wake(); return; } const r = house.size * .62, a = (S.yaw.x + spin) * RAD; U.uDir.value.set(Math.cos(a), -Math.sin(a)); tween('swatch', 1100, k => { U.uSwatch.value = k >= 1 ? 1e5 : -r + 2 * r * smooth(k); }); },
     /* let go of the house: it comes apart into the points it is made of */
-    async wait() { const me = ++seq; mode = 'wait'; want = 'hero'; pick = null; U.uPick.value = -1; U.uFacet.value = -1; label(); glide('focus', 0); glide('plan', 0); glide('line', 0); glide('lift', 0, 4); glide('big', 0, 6); glide('pitch', 24, 1.8); if (U.uDay.value > 0) day(0, 900); T0 = performance.now(); frame(); const s = U.uSize.value; U.uHouse.value = 0;
+    async wait() { const me = ++seq; halt('day'); mode = 'wait'; want = 'hero'; pick = null; U.uPick.value = -1; U.uFacet.value = -1; label(); glide('focus', 0); glide('plan', 0); glide('line', 0); glide('lift', 0, 4); glide('big', 0, 6); glide('pitch', 24, 1.8); if (U.uDay.value > 0) day(0, 900); T0 = performance.now(); frame(); const s = U.uSize.value; U.uHouse.value = 0;
       if (mesh) await line(s * 1.2, -s * 1.2, 900); if (me !== seq) return; clear(); U.uSweep.value = -1e4; const P = new Float32Array(NP * 3); for (let i = 0; i < NP; i++) { const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * s * .8; P.set([Math.cos(a) * r, 8 + Math.sin(r * .13 + a * 2) * 5 + (Math.random() - .5) * 5, Math.sin(a) * r], i * 3); } morph(P); tween('out', 1500, k => { U.uM.value = k * .999; U.uOut.value = k; }); },
     /* a measured house arrives */
     async show(spec, points, quick, raw) { // raw: only the scan itself, for a roof that could not be confirmed
-       const me = ++seq, h = make(spec), u = unpack(points, h); if (anims.has('out')) { const a = anims.get('out'); anims.delete('out'); a.ok(); } if (!quick) clear(); house = h; U.uRaw.value = raw ? 1 : 0; U.uSize.value = h.size; U.uStep.value = clamp(Math.max(h.size * .085, h.rise * 1.02), 5.5, 17); U.uHalf.value.set(...h.half); U.uR.value = h.Rg; const lights = h.lamp.catch(() => null);
-      mode = quick ? 'hero' : 'wait'; U.uSweep.value = -1e4; morph(u.P, u.c); frame(); if (quick) { U.uM.value = 1; U.uOut.value = 0; frame(); snap(); } else { const o = U.uOut.value; await tween('in', 2100, k => { U.uM.value = k; U.uOut.value = o * (1 - k); }); } if (me !== seq) return false;
+       const me = ++seq, h = make(spec), u = unpack(points, h); halt(); if (!quick) clear(); house = h; U.uRaw.value = raw ? 1 : 0; U.uSize.value = h.size; U.uStep.value = clamp(Math.max(h.size * .085, h.rise * 1.02), 5.5, 17); U.uHalf.value.set(...h.half); U.uR.value = h.Rg; const lights = h.lamp.catch(() => null);
+      if (quick) { want = 'hero'; pick = null; lay = []; spin = 0; U.uPick.value = U.uFacet.value = -1; glide('focus', 0); glide('plan', 0); glide('line', 0); glide('lift', 0); glide('yaw', -32); glide('pitch', 9); } // the first screen never inherits the last house's view
+      mode = quick ? 'hero' : 'wait'; if (quick) label(); U.uSweep.value = -1e4; morph(u.P, u.c); frame(); if (quick) { U.uM.value = 1; U.uOut.value = 0; frame(); snap(); } else { const o = U.uOut.value; await tween('in', 2100, k => { U.uM.value = k; U.uOut.value = o * (1 - k); }); } if (me !== seq) return false;
       if (raw) { clear(); house.raw = true; mode = 'hero'; T0 = performance.now(); { const y = S.yaw.x + spin; S.yaw.x = ((y + 180) % 360 + 360) % 360 - 180; spin = 0; } glide('yaw', -32, 1.5); glide('pitch', 16, 1.5); glide('plan', 0); glide('line', 0); frame(); label(); wake(); return true; }
       const b = await lights; if (me !== seq) return false; if (b) { U.tLight.value = b.light; U.tGround.value = b.ground; } clear(); plant(u, h); mesh = new Mesh(h.G, mHouse); land = new Mesh(h.gp, mGround); lines = new Mesh(h.LG, mLines); [mesh, land, lines].forEach(m => { m.frustumCulled = false; scene.add(m); }); lines.renderOrder = 3; pts.renderOrder = 2;
       mode = 'hero'; T0 = performance.now(); { const y = S.yaw.x + spin; S.yaw.x = ((y + 180) % 360 + 360) % 360 - 180; spin = 0; } glide('yaw', -32, 1.5); glide('pitch', 9, 1.5); glide('plan', 0); glide('line', 0); frame(); U.uHouse.value = 1; U.uGrow.value = 0; if (want !== 'hero') api.view(want); if (quick) { U.uSweep.value = 1e4; await day(1, 2600); return me === seq; } await line(-h.size * 1.15, h.size * 1.15, 1900); if (me !== seq) return false; U.uSweep.value = 1e4; await day(1, 3000); return me === seq; },
@@ -263,6 +266,8 @@ window.Stage = function (host) {
     /* light up one kind of edge, one slope, or the whole roof */
     pick(o) { pick = o; const K = ['eave', 'rake', 'ridge', 'hip', 'valley', 'step']; if (o) { U.uPick.value = o.edge ? K.indexOf(o.edge) : -1; U.uFacet.value = o.facet != null ? o.facet : o.all ? -2 : -1; } glide('focus', o ? 1 : 0, 9); label(); wake(); },
     get seen() { return NP; },
+    /* for tests */
+    get state() { return { mode, raw: !!house?.raw, lift: S.lift.to, plan: S.plan.to, line: S.line.to, focus: S.focus.to, yaw: S.yaw.to, pitch: S.pitch.to, day: U.uDay.value, sweep: U.uSweep.value, formed: U.uM.value, loose: U.uOut.value, edge: U.uPick.value, tags: tags.children.length, mesh: !!mesh, big: said, playing: [...anims.keys()] }; },
   };
   wake(); return api;
 };
