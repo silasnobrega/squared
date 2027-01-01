@@ -36,7 +36,7 @@ void main(){
     float y=vP.y/.62,f=fract(y),w=fwidth(y),l=smoothstep(.0,.16+w,f)*(1.-smoothstep(1.-w*.5,1.,f)*.0);alb=vec3(.58,.585,.59);ao=mix(.52,1.,mix(l,.9,clamp(w*1.6,0.,1.)));N=normalize(N+vec3(0,-.12*(1.-f),0));rough=.62;
   } else if(kind<3.5){alb=vec3(.66);rough=.45;} // trim
   else if(kind<4.5){ // glass
-    vec3 d=vec3(dot(-V,U),-V.y,dot(-V,-N));vec2 q=vU;float lit=vX.z>.34?1.:.035;em=room(q,d,vX.z)*lit*2.7*uGlow*mix(1.,.5,uDay);float fr=.04+.96*pow(1.-max(dot(N,V),0.),5.);vec3 R=reflect(-V,N);float sky=smoothstep(.0,.5,R.y)*.25+smoothstep(.93,.99,dot(R,uKey))*3.;sky+=uDay*(.22+.5*smoothstep(-.1,.5,R.y));fr=mix(fr,.1+.9*fr,uDay);em=em*(1.-fr)+sky*fr;alb=vec3(.01);rough=.08;
+    vec3 d=vec3(dot(-V,U),-V.y,dot(-V,-N));vec2 q=vU;float lit=vX.z>.34?1.:vX.z>.14?mix(1.,.035,smoothstep(vX.z*.8,vX.z*.8+.3,uDay)):.035;em=room(q,d,vX.z)*mix(vec3(1.15,.95,.72),vec3(1.),uDay)*lit*2.7*uGlow*mix(1.9,.5,uDay);float fr=.04+.96*pow(1.-max(dot(N,V),0.),5.);vec3 R=reflect(-V,N);float sky=smoothstep(.0,.5,R.y)*.25+smoothstep(.93,.99,dot(R,uKey))*3.;sky+=uDay*(.22+.5*smoothstep(-.1,.5,R.y));fr=mix(fr,.1+.9*fr,uDay);em=em*(1.-fr)+sky*fr;alb=vec3(.01);rough=.08;
   } else if(kind<5.5){alb=vec3(.016);rough=.38;} // black metal
   else if(kind<6.5){ // garage door
     float y=vU.y/1.85,f=fract(y),w=fwidth(y);ao=.25+.75*smoothstep(0.,.05+w,min(f,1.-f));alb=vec3(.05);rough=.42;
@@ -45,12 +45,12 @@ void main(){
   } else if(kind>7.5){ // the wood deck, four by eight sheets
     float row=floor(vU.y/4.),x=(vU.x+mod(row,2.)*4.)/8.,y=vU.y/4.;vec2 g=min(vec2(fract(x),fract(y)),1.-vec2(fract(x),fract(y)))*vec2(8.,4.);float gr=texture(tData,vec2(vU.x*.012,vU.y*.3)).b,id=fract(sin(floor(x)*12.9+row*78.2)*437.5);alb=mix(vec3(.33,.20,.10),vec3(.47,.31,.17),id*.6+gr*.4);ao=mix(.35,1.,smoothstep(0.,.1+fwidth(vU.y),min(g.x,g.y)));
   } else {alb=vec3(.17);rough=.95;ao=.8+.2*smoothstep(-.02,.02,fract(vP.y*1.5)-.06);} // concrete
+  if(kind>1.5&&(kind<3.5||kind>4.5))alb*=mix(vec3(.34,.38,.47),vec3(1.),uDay); // moonlight on the walls, so the windows and the roof stand out
   float k=max(dot(N,uKey),0.)*vis.g,r=max(dot(N,uRim),0.)*vis.b,sky=.5+.5*N.y;
   vec3 cK=vec3(1.,.97,.93)*1.25,cR=mix(vec3(.88,.93,1.)*.92,vec3(.9,.95,1.)*.3,uDay);cK=mix(cK,vec3(1.,.955,.89)*1.62,uDay);
   vec3 c=alb*(k*cK+r*cR+vis.r*ao*mix(mix(vec3(.02),vec3(.158,.166,.18),sky),mix(vec3(.40,.395,.385),vec3(.50,.55,.62),sky),uDay)+mix(.004,.012,uDay))*mix(1.,ao,.75);
   c+=(ggx(N,V,uKey,rough)*k*cK+ggx(N,V,uRim,rough)*max(r,.0)*cR)*ao+em;
   float fr=pow(1.-max(dot(normalize(vN),V),0.),4.);c+=fr*vis.b*.05*vec3(.8,.9,1.);
-  c*=mix(1.,.5,uPlan*(1.-uDay));
   float e=max(smoothstep(.8,0.,-s),0.),e2=smoothstep(.5,0.,abs(dot(vP.xz,uDir)-uSwatch))*step(kind,1.5);c=mix(c,vec3(.03,.14,1.),clamp(e+e2,0.,1.)*.9);
   o=vec4(c,1.);}`;
 const V_GROUND = `out vec3 vP,vN;out vec2 vU;void main(){vP=position;vN=normal;vU=uv;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
@@ -59,9 +59,9 @@ precision highp float;in vec3 vP,vN;in vec2 vU;out vec4 o;uniform sampler2D tGro
 void main(){float s=dot(vP.xz,uDir)-uSweep;if(s>0.)discard;vec3 N=normalize(vN),vis=texture(tGround,vU).rgb,V=normalize(cameraPosition-vP);float d=length(vP.xz)/uR,fade=1.-smoothstep(.3,1.,d),q=smoothstep(1.,.2,d);q*=q;
   float k=max(dot(N,uKey),0.)*vis.g;vec3 c=vec3(.030,.031,.034)*(k*.62+max(dot(N,uRim),0.)*vis.b*.4+vis.r*.14);
   float y=vP.y,w=fwidth(y),l=1.-smoothstep(w*.55,w*1.6,abs(fract(y-.5)-.5)),five=1.-smoothstep(w*.55,w*1.7,abs(fract(y/5.-.5)-.5)*5.);l*=1.-smoothstep(.12,.45,w);five*=1.-smoothstep(.5,1.4,w); // one line for every foot the land climbs
-  c+=vec3(.75,.85,1.)*(l*.016+five*.036)*(.35+.65*vis.r);c*=fade*fade;
+  c+=vec3(.75,.85,1.)*(l*.016+five*.036)*(.35+.65*vis.r);c*=q;
   if(uDay>.001){vec2 tr=mix(texture(tTree,vU).rg,vec2(1.),uPlan);vec3 D=vec3(.80,.805,.81)*(max(dot(N,uKey),0.)*vis.g*tr.r*vec3(1.,.965,.91)*1.02+vis.r*mix(.45,1.,tr.g)*vec3(.50,.535,.585));D*=1.-(l*.10+five*.24);c=mix(c,D*q,uDay);}
-  c=mix(c,vec3(.03,.14,1.)*q,smoothstep(.9,0.,-s)*.8);o=vec4(c,mix(1.,q,smoothstep(0.,.08,uDay))*.5);}`;
+  c=mix(c,vec3(.03,.14,1.)*q,smoothstep(.9,0.,-s)*.8);o=vec4(c,q*.5);}`;
 /* trees: the scan's own leaf returns as fine grains of ink, stippled: more of them where a tree is in shade, fewer where the sun lands */
 const V_TREE = `
 in vec3 aS;out float vA;uniform float uPx,uGrow,uSize,uBall,uPlan,uLift,uT,uDay;uniform vec2 uHalf;
@@ -70,17 +70,17 @@ void main(){float id=float(gl_VertexID),h=rnd(id),h2=rnd(id+.37);vec3 p=position
   float gone=smoothstep(-uHalf.y*.3,uHalf.y*.5+4.,front)*(1.-smoothstep(w,w+16.,side))*(1.-uPlan);gone=max(gone,uLift*smoothstep(-4.,8.,dot(p.xz,r)));
   float far=1.-smoothstep(.72,1.,length(p.xz)/uSize),g=clamp(uGrow*1.6-length(p.xz)/uSize*.6,0.,1.);g=g*g*(3.-2.*g)*(1.-uPlan);
   float loose=step(.94,h2);p+=vec3(sin(uT*.5+h*40.),sin(uT*.4+h*70.)*.7,cos(uT*.45+h*55.))*(.22+loose*1.9+(1.-g)*5.); // the air moves them a little, and a few drift off
-  float back=smoothstep(0.,1.1,-front/uSize),sun=clamp(aS.x*.72+aS.y*.34,0.,1.),ink=mix(.97,.20,smoothstep(.12,.95,sun))*(1.-back*.45)*far*(1.-gone)*g;
-  vec4 m=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;vA=mix(.74,.42,back)*smoothstep(0.,.25,ink-h)*smoothstep(.3,.6,uDay);gl_PointSize=max(1.25,uPx*uBall*(.7+.6*h2*h2)/-m.z);if(vA<.01)gl_Position=vec4(2.,2.,2.,1.);}`;
-const F_TREE = `precision highp float;in float vA;out vec4 o;void main(){float d=1.-smoothstep(.3,.5,length(gl_PointCoord-.5)),a=vA*d;if(a<.01)discard;o=vec4(vec3(.045,.049,.058)*a,a);}`;
+  float back=smoothstep(0.,1.1,-front/uSize),sun=clamp(aS.x*.72+aS.y*.34,0.,1.),ink=mix(mix(.12,.85,smoothstep(.1,.9,sun)),mix(.97,.20,smoothstep(.12,.95,sun)),uDay)*(1.-back*.45)*far*(1.-gone)*g;
+  vec4 m=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;vA=mix(.74,.42,back)*smoothstep(0.,.25,ink-h);gl_PointSize=max(1.25,uPx*uBall*(.7+.6*h2*h2)/-m.z);if(vA<.01)gl_Position=vec4(2.,2.,2.,1.);}`;
+const F_TREE = `precision highp float;in float vA;out vec4 o;uniform float uDay;void main(){float d=1.-smoothstep(.3,.5,length(gl_PointCoord-.5)),a=vA*d;if(a<.01)discard;o=vec4(mix(vec3(.30,.34,.42),vec3(.045,.049,.058),uDay)*a,a);}`;
 const V_POINTS = `
-in vec3 aTo;in vec2 aC;out float vA;out vec3 vCol;uniform float uM,uPx,uT,uHouse,uSize,uOut,uGrow,uRaw;${SWEEP}
+in vec3 aTo;in vec2 aC;out float vA;out vec3 vCol;uniform float uM,uPx,uT,uHouse,uSize,uOut,uGrow,uRaw,uDay;${SWEEP}
 void main(){float h=aC.y,t=clamp(uM*1.7-h*.7,0.,1.);t=t*t*t*(t*(6.*t-15.)+10.);vec3 p=mix(position,aTo,t);float mid=sin(t*3.14159);p+=vec3(sin(h*57.+p.z*.05),sin(h*91.)*.6,cos(h*73.+p.x*.05))*mid*uSize*.13;
   p+=vec3(sin(uT*.5+h*40.),sin(uT*.4+h*70.),cos(uT*.45+h*55.))*uOut*(1.-uM)*1.4;
   float own=step(aC.x,.5),grd=step(1.5,aC.x);vec4 m=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;float s=dot(p.xz,uDir)-uSweep,done=step(s,0.);
   float b=mix(.5,.3,grd);b=mix(b,.85,own);float gone=done*max(own,grd);b*=1.-gone;b*=1.-uGrow*(1.-own)*(1.-grd);
   float front=smoothstep(uSize*.16,uSize*.5,dot(p.xz,normalize(cameraPosition.xz+vec2(1e-3))));b*=mix(1.,.03,front*done*uHouse);
-  b*=1.-smoothstep(.62,1.,length(p.xz)/(uSize*1.05))*.9;float edge=exp(-abs(s)*.9);b=min(1.,b+edge*step(.5,uM)*(1.-gone));vA=b;if(b<.004){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}vCol=mix(vec3(.045,.049,.058),vec3(.03,.14,1.),edge);
+  b*=1.-smoothstep(.62,1.,length(p.xz)/(uSize*1.05))*.9;float edge=exp(-abs(s)*.9);b=min(1.,b+edge*step(.5,uM)*(1.-gone));vA=b;if(b<.004){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}vCol=mix(mix(vec3(.55,.61,.72),vec3(.045,.049,.058),uDay),mix(vec3(.10,.26,1.4),vec3(.03,.14,1.),uDay),edge);
   gl_PointSize=max(1.15,uPx*mix(.15,.13,grd)/-m.z)*(1.+uRaw*own*1.2);}`;
 const F_POINTS = `precision highp float;in float vA;in vec3 vCol;out vec4 o;void main(){if(vA<.004)discard;vec2 q=gl_PointCoord-.5;float d=1.-smoothstep(.28,.5,length(q));o=vec4(vCol*vA*d,vA*d);}`;
 const V_LINES = `
@@ -90,14 +90,17 @@ const F_LINES = `precision highp float;in float vF,vS;in vec3 vP;out vec4 o;unif
 const V_QUAD = `out vec2 vU;void main(){vU=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const F_DOWN = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t;uniform vec2 p;uniform float first;vec3 g(float x,float y){vec3 c=min(texture(t,vU+vec2(x,y)*p).rgb,vec3(12.));if(first>.5){float l=max(c.r,max(c.g,c.b));c*=smoothstep(.75,1.8,l);}return c;}void main(){o=vec4(g(0.,0.)*.25+(g(-1.,-1.)+g(1.,-1.)+g(-1.,1.)+g(1.,1.))*.125+(g(-2.,0.)+g(2.,0.)+g(0.,2.)+g(0.,-2.))*.0625,1.);}`;
 const F_UP = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t,b;uniform vec2 p;uniform float k;void main(){vec3 c=texture(t,vU).rgb*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708;c+=texture(t,vU+vec2(cos(a),sin(a))*p).rgb*2.+texture(t,vU+vec2(cos(a+.785),sin(a+.785))*p*1.2).rgb;}o=vec4(texture(b,vU).rgb+c/16.*k,1.);}`;
-const F_OUT = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t,b,tBig;uniform float uAsp,uShow,uBig,uBy,uBh,uBz;
+const F_OUT = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t,b,tBig;uniform float uAsp,uDay,uShow,uBig,uBy,uBh,uBz,uPx1;
 vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}float h(vec2 p){return fract(52.98*fract(dot(p,vec2(.0671,.00584))));}
 vec3 enc(vec3 c){return mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));}
-void main(){vec4 m=texture(t,vU);vec3 c=m.rgb+texture(b,vU).rgb*.012;float y=vU.y,cov=min(m.a*2.,1.),own=max(m.a*2.-1.,0.),cv=max(cov,.02);c=enc(film(c/cv*.92))*cv;
+void main(){vec4 m=texture(t,vU);vec3 bl=texture(b,vU).rgb,c=m.rgb+bl*mix(.16,.012,uDay);float y=vU.y,cov=min(m.a*2.,1.),own=max(m.a*2.-1.,0.),cv=max(cov,.02);c=enc(film(c/cv*.92))*cv;
   
-  vec3 sky=mix(vec3(.935,.938,.942),vec3(.735,.765,.80),smoothstep(.42,1.05,y));sky=mix(vec3(.90,.903,.907),sky,smoothstep(0.,.42,y));vec2 su=(vU-vec2(.16,.98))*vec2(uAsp,1.);sky=mix(sky,vec3(1.,.985,.95),.5*exp(-dot(su,su)*2.6)); // keep in step with the sky in style.css
+  vec3 sky=mix(vec3(.935,.938,.942),vec3(.735,.765,.80),smoothstep(.42,1.05,y));sky=mix(vec3(.90,.903,.907),sky,smoothstep(0.,.42,y));float dusk=sin(3.14159*uDay);vec2 su=(vU-vec2(.16,mix(.30,.98,uDay)))*vec2(uAsp,1.);sky=mix(sky,mix(vec3(1.,.86,.72),vec3(1.,.985,.95),uDay),.5*exp(-dot(su,su)*2.6)); // the sun goes down as the day ends
+  vec3 dark=mix(vec3(.125,.145,.185),vec3(.024,.030,.046),smoothstep(.36,1.,y));dark=mix(vec3(.040,.046,.060),dark,smoothstep(0.,.42,y)); // both skies keep in step with style.css
+  sky=mix(dark,sky,uDay);sky+=vec3(.20,.10,.03)*dusk*exp(-pow((y-.42)*4.,2.))*.5;
+  vec2 sp=gl_FragCoord.xy/max(1.,floor(uPx1)),sc=floor(sp/7.);float sh=h(sc),sv=fract(sh*57.3);vec2 so=sp-(sc+.5)*7.-vec2(fract(sh*13.)-.5,fract(sh*29.)-.5)*4.;sky+=vec3(.8,.87,1.)*step(.985,sh)*smoothstep(1.1,.3,length(so))*(.15+.6*sv*sv)*smoothstep(.45,.95,y)*pow(1.-uDay,3.);
   float T=texture(tBig,clamp(vec2((vU.x-.5)/uBz+.5,(vU.y-1.+uBy)*uBh/uBz+.24),0.,1.)).a*uBig;
-  vec3 k=c*uShow+sky*(1.-cov*uShow);k=mix(k,vec3(.035,.038,.045),T*(1.-own*uShow));o=vec4(k+(h(gl_FragCoord.xy)-.5)/170.,1.);}`;
+  vec3 k=c*uShow+sky*(1.-cov*uShow);k+=bl*.05*(1.-uDay)*(1.-cov)*uShow;k=mix(k,mix(vec3(.97),vec3(.035,.038,.045),smoothstep(.3,.7,uDay)),T*(1.-own*uShow));o=vec4(k+(h(gl_FragCoord.xy)-.5)/170.,1.);}`;
 
 window.Stage = function (host) {
   let R; try { R = new WebGLRenderer({ antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }); } catch { return null; }
@@ -195,10 +198,10 @@ window.Stage = function (host) {
 
   /* ---------- finishing: glow, tone, a little dither so black stays smooth ---------- */
   const qs = new Scene(), qc = new OrthographicCamera(-1, 1, 1, -1, 0, 1), qm = new Mesh(new PlaneGeometry(2, 2)); qs.add(qm); qm.frustumCulled = false; const Q = (f, u) => new ShaderMaterial({ glslVersion: GLSL3, vertexShader: V_QUAD, fragmentShader: f, uniforms: u, depthTest: false, depthWrite: false, blending: NoBlending });
-  const mD = Q(F_DOWN, { t: { value: null }, p: { value: new Vector2() }, first: { value: 0 } }), mU = Q(F_UP, { t: { value: null }, b: { value: null }, p: { value: new Vector2() }, k: { value: 1 } }), mO = Q(F_OUT, { t: { value: null }, b: { value: null }, uAsp: { value: 1 }, uShow: { value: 0 }, tBig: { value: null }, uBig: { value: 0 }, uBy: { value: 0 }, uBh: { value: 1 }, uBz: { value: 1 } });
+  const mD = Q(F_DOWN, { t: { value: null }, p: { value: new Vector2() }, first: { value: 0 } }), mU = Q(F_UP, { t: { value: null }, b: { value: null }, p: { value: new Vector2() }, k: { value: 1 } }), mO = Q(F_OUT, { t: { value: null }, b: { value: null }, uAsp: { value: 1 }, uShow: { value: 0 }, uDay: U.uDay, uPx1: { value: 1 }, tBig: { value: null }, uBig: { value: 0 }, uBy: { value: 0 }, uBh: { value: 1 }, uBz: { value: 1 } });
   const rt = (o = {}) => new WebGLRenderTarget(4, 4, { type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false, ...o }), main = rt({ depthBuffer: true, samples: 4 }), down = Array.from({ length: 5 }, () => rt()), up = Array.from({ length: 4 }, () => rt());
   const pass = (m, to) => { qm.material = m; R.setRenderTarget(to); R.render(qs, qc); };
-  let sized = 0; function size() { sized = 1; W = host.clientWidth || 1; Hh = host.clientHeight || 1; R.setPixelRatio(dpr); R.setSize(W, Hh, false); const w = cv.width, h = cv.height; main.setSize(w, h); down.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); up.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); U.uRes.value.set(w / 2, h / 2); U.uW.value = .55 * dpr; if (big) write(); frame(); if (host.dataset.ready) draw(performance.now()); } // a resized canvas is blank, so it is painted again before anyone sees it
+  let sized = 0; function size() { sized = 1; W = host.clientWidth || 1; Hh = host.clientHeight || 1; R.setPixelRatio(dpr); R.setSize(W, Hh, false); const w = cv.width, h = cv.height; main.setSize(w, h); down.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); up.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); U.uRes.value.set(w / 2, h / 2); U.uW.value = .55 * dpr; mO.uniforms.uPx1.value = dpr; if (big) write(); frame(); if (host.dataset.ready) draw(performance.now()); } // a resized canvas is blank, so it is painted again before anyone sees it
 
   /* the big words, in a space of their own above the house */
   const bc = document.createElement('canvas'), bx = bc.getContext('2d'), bt = new CanvasTexture(bc); bt.generateMipmaps = false; bt.minFilter = LinearFilter; mO.uniforms.tBig.value = bt; let big = null, said = '', next = null, fresh = true, want = 'hero'; const set = (t, box) => { fresh ||= t !== said && S.big.x < .05; big = { ...big, ...box }; said = t; write(); glide('big', said ? 1 : 0, 6); };
@@ -268,6 +271,8 @@ window.Stage = function (host) {
       if (next) { if (text != null) next.text = text; Object.assign(next.box, box); } else if (text != null && text !== said && said && !calm && S.big.x > .05) { next = { text, box: { ...box } }; glide('big', 0, 13); } else set(text ?? said, box); frame(); wake(); },
     layers(list) { lay = list.map(o => { const el = document.createElement('div'); el.className = 'lay'; el.innerHTML = o.html; const ln = document.createElement('i'); el.prepend(ln); return { k: o.k, el, ln, h: o.h || 58 }; }); if (mode === 'layers') label(true); wake(); },
     cap(text, box) { const t = text.split('\n'); return fit(text, box) * high(t); }, // how tall these words would stand in that box
+    /* day or night: one slow move of the light */
+    day(on, now) { const from = U.uDay.value, to = on ? 1 : 0; if (now) { U.uDay.value = to; wake(); return Promise.resolve(); } return tween('day', 2600, k => { U.uDay.value = from + (to - from) * smooth(k); }); },
     /* the room the page leaves for the house, in pixels */
     room(r) { room = r; frame(); wake(); },
     color(list, now) { if (!now) { U.uB.value.forEach((c, i) => c.copy(U.uA.value[i])); } list.forEach((h, i) => U.uA.value[i].set(h)); if (now || !mesh) { wake(); return; } const r = house.size * .62, a = (S.yaw.x + spin) * RAD; U.uDir.value.set(Math.cos(a), -Math.sin(a)); tween('swatch', 1100, k => { U.uSwatch.value = k >= 1 ? 1e5 : -r + 2 * r * smooth(k); }); },
@@ -291,7 +296,7 @@ window.Stage = function (host) {
     pick(o) { pick = o; const K = ['eave', 'rake', 'ridge', 'hip', 'valley', 'step']; if (o) { U.uPick.value = o.edge ? K.indexOf(o.edge) : -1; U.uFacet.value = o.facet != null ? o.facet : o.all ? -2 : -1; } glide('focus', o ? 1 : 0, 9); label(); wake(); },
     get seen() { return NP; },
     /* for tests */
-    get state() { return { mode, raw: !!house?.raw, lift: S.lift.to, plan: S.plan.to, line: S.line.to, focus: S.focus.to, yaw: S.yaw.to, pitch: S.pitch.to, sweep: U.uSweep.value, formed: U.uM.value, loose: U.uOut.value, edge: U.uPick.value, tags: tags.children.length, mesh: !!mesh, big: (next ? next.text : said).replace('\n', ' '), show: mO.uniforms.uShow.value, gap: !house || !said || S.big.x < .1 ? 99 : Math.min(...house.roofs.flatMap(r => r.pts.map(p => px(new Vector3(p.x, p.y + Math.max(0, S.lift.x) * U.uStep.value * 3, p.z))[1]))) - S.by.x - big.drop, playing: [...anims.keys()] }; },
+    get state() { return { mode, raw: !!house?.raw, lift: S.lift.to, plan: S.plan.to, line: S.line.to, focus: S.focus.to, yaw: S.yaw.to, pitch: S.pitch.to, sweep: U.uSweep.value, formed: U.uM.value, loose: U.uOut.value, edge: U.uPick.value, tags: tags.children.length, mesh: !!mesh, big: (next ? next.text : said).replace('\n', ' '), show: mO.uniforms.uShow.value, day: U.uDay.value, gap: !house || !said || S.big.x < .1 ? 99 : Math.min(...house.roofs.flatMap(r => r.pts.map(p => px(new Vector3(p.x, p.y + Math.max(0, S.lift.x) * U.uStep.value * 3, p.z))[1]))) - S.by.x - big.drop, playing: [...anims.keys()] }; },
   };
   { const s = new Scene(), g = () => { const g = new BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2]]) g.setAttribute(k, new Float32BufferAttribute(new Float32Array(9 * n), n)); return g; }; [mHouse, mGround, mLines].forEach(m => s.add(new Mesh(g(), m))); s.add(new Points(g(), mTree)); R.setRenderTarget(main); R.compile(s, cam); } // so the first house doesn't hitch as it appears
   wake(); return api;

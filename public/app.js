@@ -3,10 +3,17 @@
   const $ = s => document.querySelector(s), C = COMPANY, body = document.body, esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), usd = n => '$' + Math.round(n).toLocaleString('en-US'), num = n => Math.round(n).toLocaleString('en-US'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches, hundred = n => Math.round(n / 100) * 100;
   $('#home').textContent = C.name;
   const host = $('#stage');
-  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big', 'cap'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
+  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big', 'cap', 'day'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
   if (!real) { $('#big').classList.remove('sr'); $('#big').style.cssText = 'position:fixed;top:26%;left:0;right:0;text-align:center;font-size:clamp(44px,11vw,150px);line-height:1;letter-spacing:-.05em'; }
   let color = C.colors[0], shingle = C.shingles[0], now = null, turn = 0, tab = 'design', at = ''; // at: the address on screen or on its way
   stage.color(color.tones, true);
+
+  /* day and night: the sun sets over the whole page at once, and the choice is kept for the next visit */
+  const root = document.documentElement, dark = () => root.classList.contains('night'), lamp = $('#night'); let set = 0; lamp.setAttribute('aria-checked', dark()); if (dark()) stage.day(false, true);
+  lamp.addEventListener('click', () => {
+    const n = !dark(), me = ++set; root.classList.add('turning'); root.classList.toggle('night', n); lamp.setAttribute('aria-checked', n); $('meta[name=theme-color]').content = n ? '#06080c' : '#c4cad1'; stage.day(!n); setTimeout(() => me === set && root.classList.remove('turning'), 2700);
+    try { localStorage.setItem('light', n ? 'night' : 'day'); } catch { }
+  });
 
   /* who gets which part of the screen: the giant words up top in a space of their own, and the house below them */
   function room() {
