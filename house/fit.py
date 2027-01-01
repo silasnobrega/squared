@@ -6,7 +6,7 @@ from scipy.ndimage import label
 from shapely.geometry import Polygon, Point, box, LineString, MultiPolygon
 from shapely.affinity import rotate, translate, affine_transform
 from shapely.ops import unary_union, nearest_points, split
-FT=3.28084; DBG=0
+FT=3.28084; DBG=0; NEAR=14 # how far past the mapped outline to look, since outlines can be several feet off
 def local(geom,x,y): # lon/lat to feet east/north of the point
     kx=111320*math.cos(math.radians(y))*FT; ky=110574*FT*(1+.0)  # good to a few inches over a lot
     ky=(111132.95-559.82*math.cos(2*math.radians(y)))*FT; kx=(111412.84*math.cos(math.radians(y))-93.5*math.cos(3*math.radians(y)))*FT
@@ -44,8 +44,8 @@ def lines(w,z,tol=.35,least=18,lo=.1): # every straight slope in a (distance, he
     return out
 def comps(P,g=2.5): # groups of touching points
     lo=P.min(0); i=((P-lo)/g).astype(int); G=np.zeros(i.max(0)+1,bool); G[i[:,0],i[:,1]]=1; L,_=label(G,np.ones((3,3))); return L[i[:,0],i[:,1]]
-def fit(A,poly,log=None):
-    F=fit1(A,poly)
+def fit(A,poly,square=False):
+    F=fit1(A,poly,square)
     if not F: return None
     try: wing(F,poly)
     except Exception: pass
@@ -127,26 +127,26 @@ def meet(L,F):
                     sh=np.maximum(b.z(*X)-np.maximum(t,0),0); out=float(sh.mean()+sh.max())+.02*abs(u-e); b.r[side]=u; out+=max(0,was-on()-1)*.3; b.r[side]=e
                     if best is None or out<best[0]: best=(out,u)
                 if best: b.r[side]=best[1]
-def fit1(A,poly):
+def fit1(A,poly,square=False):
     """A: x y z class ret nret (feet). poly: outline (feet). Gives blocks in a frame turned by th."""
     gr=A[A[:,3]==2]; t=cKDTree(gr[:,:2])
     def ground(x,y,k=6): d,i=t.query(np.c_[np.ravel(x),np.ravel(y)],k=k); w=1/(d+1)**2; return (gr[i,2]*w).sum(1)/w.sum(1)
     b=poly.bounds; M=12; m=(A[:,0]>b[0]-M)&(A[:,0]<b[2]+M)&(A[:,1]>b[1]-M)&(A[:,1]<b[3]+M)&(A[:,3]!=2)&(A[:,3]!=7)&(A[:,3]!=18); Q=A[m]; base=float(np.median(ground(*np.array(poly.exterior.coords).T)))
-    Q=Q[(Q[:,2]-ground(Q[:,0],Q[:,1])>6.5)]; near=poly.buffer(6); from shapely import contains_xy; Q=Q[contains_xy(near,Q[:,0],Q[:,1])]
+    up=Q[:,2]-ground(Q[:,0],Q[:,1])>6.5; near=poly.buffer(NEAR); from shapely import contains_xy; gm=(A[:,3]==2)&contains_xy(near,A[:,0],A[:,1]); low=np.vstack([A[gm],Q[~up&contains_xy(near,Q[:,0],Q[:,1])]]); ng=int(gm.sum()); Q=Q[up]; Q=Q[contains_xy(near,Q[:,0],Q[:,1])]
     if len(Q)<60: return None
     X=Q[:,:3]; kt=cKDTree(X[:,:2]); D,I=kt.query(X[:,:2],k=min(11,len(X))); N=X[I]; c=N.mean(1,keepdims=True); U,S,V=np.linalg.svd(N-c); n=V[:,2]; n*=np.sign(n[:,2:3]+1e-9); res=S[:,2]/math.sqrt(N.shape[1]); flat=(res<.28)&(n[:,2]>.42)
     G=-n[:,:2]/np.maximum(n[:,2:3],.2); sl=np.hypot(*G.T); mr=np.array(poly.minimum_rotated_rectangle.exterior.coords); e=np.diff(mr,axis=0); e=e[np.hypot(*e.T).argmax()]; th=math.atan2(e[1],e[0])
     u=flat&(sl>.15)
     if u.sum()>40:
         a=np.arctan2(G[u,1],G[u,0])-th; a=(a+math.pi/4)%(math.pi/2)-math.pi/4; near0=abs(a)<.35
-        if near0.sum()>30: th+=float(np.median(a[near0]))
+        if near0.sum()>max(30,.2*flat.sum()) and not square: th+=float(np.median(a[near0]))
     gap=1/math.sqrt(max(.02,len(Q)/max(200,near.area))); g0=max(2.5,1.7*gap); wide=max(1.,gap*.85)
     rot=lambda x,y,t=-th:(x*math.cos(t)-y*math.sin(t),x*math.sin(t)+y*math.cos(t))
     x,y=rot(X[:,0],X[:,1]); gx,gy=rot(G[:,0],G[:,1]); z=X[:,2]-base; W=np.c_[x,y]; P2=rotate(poly,-math.degrees(th),origin=(0,0))
     dens=len(x[flat])/max(200,P2.area); least=max(10,int(34*dens))
     blocks=blocks_in(x,y,z,gx,gy,flat,P2,dens,least,g0,wide)
     if not blocks: return None
-    F=dict(blocks=blocks,th=th,base=base,x=x,y=y,z=z,flat=flat,outline=P2,ground=lambda u,v:ground(*rot(np.asarray(u,float).ravel(),np.asarray(v,float).ravel(),th))-base,rot=rot,dens=dens,least=least,g0=g0,wide=wide,g=(gx,gy)); return F
+    F=dict(blocks=blocks,th=th,base=base,x=x,y=y,z=z,flat=flat,outline=P2,ground=lambda u,v:ground(*rot(np.asarray(u,float).ravel(),np.asarray(v,float).ravel(),th))-base,rot=rot,dens=dens,least=least,g0=g0,wide=wide,g=(gx,gy),once=Q[:,5]<=1,low=(*rot(low[:,0],low[:,1]),low[:,2]-base,np.arange(len(low))<ng)); return F
 def blocks_in(x,y,z,gx,gy,flat,P2,dens,least,g0,wide):
     "Blocks whose walls follow x and y."
     planes=[]; W=np.c_[x,y]
@@ -173,7 +173,8 @@ def blocks_in(x,y,z,gx,gy,flat,P2,dens,least,g0,wide):
             left&=~mm
     blocks=[]; used=set(); free=np.ones(len(x),bool)
     def rects(i): a=span(x[i],wide); b=span(y[i],wide); return [a[0]-.4,b[0]-.4,a[1]+.4,b[1]+.4]
-    while 1: # the biggest pair of slopes that meet at a ridge, over and over
+    import time; stop=time.time()+4
+    while len(blocks)<16 and time.time()<stop: # the biggest pair of slopes that meet at a ridge, over and over
         best=None
         for a in range(len(planes)):
             for b in range(len(planes)):

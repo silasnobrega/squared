@@ -148,6 +148,10 @@ def build(F,poly,road,info):
     if not doors: # a wing covers the middle of the front: take the front-most wall that has room
         c2=[o for o in open_ if o['n']==[0,-1] and o['z0']<5 and o.get('kind')!='garage']
         if c2: o=min(c2,key=lambda o:(o['at'][1],abs(o['at'][0]-L/2))); o.update(kind='door',z0=FL+.1,z1=max(o['z1'],FL+6.9),w=4.2); boards.append([r1(o['at'][0]-3),r1(o['at'][0]+3),r1(o['at'][1]-4),r1(o['at'][1]),-.8,1,'pave',1]); bushes=[q for q in bushes if abs(q[0]-o['at'][0])>3.6 or abs(q[1]-o['at'][1])>6]
+    keep=[] # two blocks can share one wall, and each gives it windows: leave out any that would touch
+    for o in sorted(open_,key=lambda o:{'garage':0,'door':1}.get(o.get('kind'),2)):
+        if not any(o['n'][0]*q['n'][0]+o['n'][1]*q['n'][1]>.98 and math.hypot(o['at'][0]-q['at'][0],o['at'][1]-q['at'][1])<(o['w']+q['w'])/2+1.2 and o['z0']<q['z1']+.5 and q['z0']<o['z1']+.5 for q in keep): keep.append(o)
+    open_[:]=keep
     doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
     size=math.hypot(L,W)*1.04
     spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))

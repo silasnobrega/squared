@@ -1,7 +1,8 @@
 # one address in, one measured house out. python3 measure.py "123 Main St, Springfield, IL 62701" > house.json
 import json,sys,os,time,math
 from concurrent.futures import ThreadPoolExecutor
-import geo,lidar,fit,emit,ov,idx
+import numpy as np
+import geo,lidar,fit,solve,emit,ov,idx
 from shapely.geometry import Point
 HERE=os.path.dirname(os.path.abspath(__file__))+'/'; TMP='/tmp/house-index.json'
 def target(p,B):
@@ -15,14 +16,25 @@ def street(p,R,addr):
     q=geo.parse(addr); L=[(fit.local(r['line'],*p),r) for r in R if r['cls'] not in('footway','path','steps','cycleway','service','track','motorway')]; L=[(g.distance(Point(0,0)),g,r) for g,r in L]
     m=[t for t in L if q and t[2]['name'] and (q['street']+' ').startswith(t[2]['name']+' ') and t[0]<400]; L=m or L
     return min(L,key=lambda t:t[0])[1] if L else None
+def roof(A,g):
+    """Fit the roof to four fifths of its scan points, then see whether it predicts the fifth it never saw. A roof that fails gets one more try from another angle.
+    Gives the better roof and its test, where test['pass'] says if it can be shown as the real one."""
+    best=None
+    for square in(False,True):
+        try: F=fit.fit(A,g,square)
+        except Exception: F=None
+        if not F: continue
+        held=np.random.default_rng(1).random(len(F['x']))<.2; solve.solve(F,g,~held); q=solve.check(F,held)
+        if best is None or (q['pass'],q['hit'])>(best[1]['pass'],best[1]['hit']): best=F,q
+        if q['pass'] or g.area>4600: break # big buildings get no price, so no second try
+    return best or (None,{'pass':False})
 def shape(addr,p,B,R,name,A):
     g=target(p,B)
     if g is None: return dict(err='No building is mapped at that address.')
-    F=fit.fit(A,g) if A is not None and len(A)>500 else None
-    good=bool(F) and F['ok']>=.78 and F['cover']>=.62
-    spec=emit.build(F,g,street(p,R,addr),dict(rough=not good,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(tri(f['pts']) for f in spec['real']['facets'])
+    F,test=roof(A,g) if A is not None and len(A)>500 else (None,{'pass':False}); good=test['pass']
+    spec=emit.build(F,g,street(p,R,addr),dict(rough=not F,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(tri(f['pts']) for f in spec['real']['facets'])
     points=spec.pop('scan',None)
-    return dict(spec=spec,points=points,how='measured' if good else 'rough',ok=round(F['ok'],2) if F else 0,cover=round(F['cover'],2) if F else 0,year=lidar.year(name) if name else 0,sq=round(area/100,1),scan=name,many=int(g.area>4600))
+    return dict(spec=spec,points=points,how='measured' if good else 'rough',test=test,year=lidar.year(name) if name else 0,sq=round(area/100,1),scan=name,many=int(g.area>4600))
 def tri(P):
     v=[0,0,0]
     for a,b in zip(P,P[1:]+P[:1]): v=[v[0]+a[1]*b[2]-a[2]*b[1],v[1]+a[2]*b[0]-a[0]*b[2],v[2]+a[0]*b[1]-a[1]*b[0]]
