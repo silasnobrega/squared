@@ -8,7 +8,7 @@ header{position:fixed;z-index:3;top:0;left:0;padding:22px var(--pad)}
 #home{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-weight:700;font-stretch:108%;font-size:18px}#home svg{width:28px;fill:currentColor}
 #stage{position:fixed;inset:0;overflow:hidden;transition:opacity .5s}
 #stage canvas{outline:0}
-@media(min-width:861px){[data-view=start] #stage{left:34vw;-webkit-mask:linear-gradient(90deg,#0000,#000 24%);mask:linear-gradient(90deg,#0000,#000 24%)}}
+@media(min-width:861px){[data-view=start] #stage{left:45vw;-webkit-mask:linear-gradient(90deg,#0000,#000 12%);mask:linear-gradient(90deg,#0000,#000 12%)}#start{width:50vw}#start h1{font-size:clamp(38px,4.7vw,72px)}}
 
 /* start */
 #start{position:relative;z-index:2;padding:min(15vh,130px) var(--pad) 0;max-width:calc(700px + var(--pad)*2);pointer-events:none}#start>*{pointer-events:auto}
