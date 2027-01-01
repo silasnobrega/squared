@@ -36,7 +36,7 @@ def get(url,a,b,end):
         time.sleep(min(4,.5*2**n))
     raise IOError('the scan server is busy')
 def read(key,E,N,rad,end):
-    "points within rad meters of E,N in one tile: east, north, height, class, return, returns"
+    "points within rad meters of E,N in one tile: east, north, height, class, return, returns, brightness"
     p,q=index()[key]; url=f'{B}{p}/{q}/LAZ/USGS_LPC_{p}_{key}.laz'; d=get(url,0,8191,end).content; h,=struct.unpack('<H',d[94:96]); off,nv=struct.unpack('<2I',d[96:104]); rl,=struct.unpack('<H',d[105:107]); sc=np.frombuffer(d[131:179],'<f8'); x1,x0,y1,y0=struct.unpack('<4d',d[179:211]); P=h
     if d[104]&63<6: raise IOError('old file')
     for _ in range(nv):
@@ -65,8 +65,8 @@ def read(key,E,N,rad,end):
     for a,b in runs:
         i,j=max(0,first(a)-1),first(b+1); m=(i+j+1)//2; parts+=[t for t in((i,m),(m,j)) if t[1]>t[0]]
     def load(t):
-        i,j=t; raw=get(url,int(o[i]),int(o[j])-1,end).content; c=[T[k] for k in range(i,j)]; buf=np.zeros(sum(k[0] for k in c)*rl,np.uint8); lazrs.decompress_points_with_chunk_table(raw,vlr,buf,c); R=buf.reshape(-1,rl); X=np.frombuffer(R[:,:12].tobytes(),'<i4').reshape(-1,3)*sc[:3]+sc[3:]; k=(abs(X[:,0]-E)<rad)&(abs(X[:,1]-N)<rad); r=R[k]; return np.c_[X[k],r[:,16],r[:,14]&15,r[:,14]>>4]
+        i,j=t; raw=get(url,int(o[i]),int(o[j])-1,end).content; c=[T[k] for k in range(i,j)]; buf=np.zeros(sum(k[0] for k in c)*rl,np.uint8); lazrs.decompress_points_with_chunk_table(raw,vlr,buf,c); R=buf.reshape(-1,rl); X=np.frombuffer(R[:,:12].tobytes(),'<i4').reshape(-1,3)*sc[:3]+sc[3:]; k=(abs(X[:,0]-E)<rad)&(abs(X[:,1]-N)<rad); r=R[k]; return np.c_[X[k],r[:,16],r[:,14]&15,r[:,14]>>4,r[:,12]+256.*r[:,13]]
     with ThreadPoolExecutor(2) as W: return np.vstack(list(W.map(load,parts)))
 def points(project,x,y,rad=32,wait=75):
-    "the same table lidar.points gives: feet east and north of the point, height, class, return, returns"
+    "the same table lidar.points gives: feet east and north of the point, height, class, return, returns, brightness"
     end=time.time()+wait; z,E,N,K=near(x,y,rad); A=np.vstack([read(k,E,N,rad,end) for k in K if index()[k][0]==project]); d=1e-4; a,b=utm(x+d,y,z),utm(x,y+d,z); J=np.array([[a[0]-E,b[0]-E],[a[1]-N,b[1]-N]])/d; r=math.radians(y); k=np.array([111412.84*math.cos(r)-93.5*math.cos(3*r),111132.95-559.82*math.cos(2*r)]); A[:,:2]=(np.linalg.inv(J)@(A[:,:2]-[E,N]).T).T*k; A[:,:3]*=FT; return A

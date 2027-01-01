@@ -31,6 +31,6 @@ def points(name,x,y,rad):
                 elif n>0: keys.append(a)
     def one(a):
         L=laspy.read(io.BytesIO(S.get(f'{B}{name}/ept-data/{a}.laz',timeout=90).content)); px,py=np.asarray(L.x),np.asarray(L.y); m=(abs(px-X)<R)&(abs(py-Y)<R)
-        return np.c_[(px[m]-X)/k,(py[m]-Y)/k,np.asarray(L.z)[m],np.asarray(L.classification)[m],np.asarray(L.return_number)[m],np.asarray(L.number_of_returns)[m]]
+        return np.c_[(px[m]-X)/k,(py[m]-Y)/k,np.asarray(L.z)[m],np.asarray(L.classification)[m],np.asarray(L.return_number)[m],np.asarray(L.number_of_returns)[m],np.asarray(L.intensity)[m]]
     with ThreadPoolExecutor(16) as P: A=np.vstack(list(P.map(one,keys)))
     A[:,:3]*=3.28084; return A
