@@ -14,12 +14,40 @@ def target(p,B):
         if g.area>350 and d<130: L.append((d-min(g.area,2500)*.012,d,g))
     if not L: return None,False
     L.sort(key=lambda t:t[0]); _,d,g=L[0]; return g,d<=3 or not any(e<d*1.35+12 and h.area>.5*g.area for _,e,h in L[1:])
+def others(p,B,g):
+    "The other buildings near the house: (feet from the house, feet from the nearest other house, outline)"
+    L=[h for b in B for q in [fit.local(b['geometry'],*p)] for h in getattr(q,'geoms',[q]) if h.symmetric_difference(g).area>10 and h.intersection(g).area<.5*h.area]
+    return [(h.distance(g),min((h.distance(o) for o in L if o is not h and o.area>=700),default=999),h) for h in L]
+def high(A,h):
+    "how far above the ground around it the scan shows something, over an outline: (middle height, share near the ground)"
+    from shapely import contains_xy
+    a=A[(A[:,3]!=7)&(A[:,3]!=18)]; c=a[contains_xy(h.buffer(-1),a[:,0],a[:,1])]; r=a[(a[:,3]==2)&contains_xy(h.buffer(9),a[:,0],a[:,1])]
+    if len(c)<25 or len(r)<6: return 0,1
+    z=c[:,2]-np.median(r[:,2]); return float(np.median(z)),float((z<4).mean())
+def garage(p,B,g,A):
+    """Some attached garages are mapped as buildings of their own, and their roof would be left out. One is taken in when it stands against this house and no other, is smaller and lower, and the scan shows no ground between the two."""
+    from shapely import contains_xy
+    for d,o,h in others(p,B,g):
+        if d<4.5 and o>20 and 180<h.area<min(1100,.6*g.area):
+            k=d/2+.6; gap=h.buffer(d+1.5).intersection(g.buffer(d+1.5)); m=contains_xy(h.buffer(k).intersection(g.buffer(k)),A[:,0],A[:,1]); t,low=high(A,h)
+            if gap.area/(d+3)>10 and low<.3 and 6.5<t<high(A,g)[0]-2 and m.sum()>8 and (A[m,3]==2).mean()<.3:
+                u=g.union(h).buffer(k,join_style=2).buffer(-k,join_style=2)
+                if u.geom_type=='Polygon' and u.area<=4600: return u.simplify(.3)
+    return g
+def sheds(p,B,g,A):
+    "Separate buildings on the lot the size of a garage, as the scan shows them. Ones that could as well be a neighbor's are left out."
+    L=[]
+    for d,o,h in others(p,B,g):
+        if 2<d<60 and d*1.8<o and 200<h.area<1100 and h.area<.7*g.area:
+            t,low=high(A,h)
+            if 7<t<18 and low<.3: L.append((d,h))
+    return [h for _,h in sorted(L,key=lambda t:t[0])[:2]]
 def reach(g): return max(map(abs,g.bounds)) # how far from the address point its building goes, in feet
 def street(p,R,addr):
     q=geo.parse(addr); L=[(fit.local(r['line'],*p),r) for r in R if r['cls'] not in('footway','path','steps','cycleway','service','track','motorway')]; L=[(g.distance(Point(0,0)),g,r) for g,r in L]
     m=[t for t in L if q and t[2]['name'] and (q['street']+' ').startswith(t[2]['name']+' ') and t[0]<400]; L=m or L
     return min(L,key=lambda t:t[0])[1] if L else None
-def roof(A,g):
+def roof(A,g,joined=False):
     """Fit the roof to four fifths of its scan points, then see whether it predicts the fifth it never saw. A roof that fails gets one more try from another angle.
     Gives the better roof and its test, where test['pass'] says if it can be shown as the real one."""
     best=None
@@ -28,6 +56,7 @@ def roof(A,g):
         except Exception: F=None
         if not F: continue
         held=np.random.default_rng(1).random(len(F['x']))<.2; solve.solve(F,g,~held); q=solve.check(F,held)
+        if joined and .78<=q['cover']<.86 and q['hit']>=.9 and q['loose']<=.08 and q['over']<=.25 and q['off']<=.12 and q['bare']<=.16 and q['hid']<=.28 and q['patch']<=70 and q['n']>=12: q['pass']=True # two outlines put together are looser than one; the scan itself still has to agree
         if best is None or (q['pass'],q['hit'])>(best[1]['pass'],best[1]['hit']): best=F,q
         if q['pass'] or g.area>4600: break # big buildings get no price, so no second try
     return best or (None,{'pass':False})
@@ -39,7 +68,10 @@ def shape(addr,p,B,R,name,A,more=None):
     """more: an older scan of the same spot, as (name, points), or a function that gives one or None. It confirms the roof, or stands in for a newer scan that is too thin."""
     g,clear=target(p,B)
     if g is None: return dict(err='No building is mapped at that address.')
-    F,test=roof(A,g) if A is not None and len(A)>500 else (None,{'pass':False}); why='' if A is not None else 'scan'
+    g1=g
+    try: g=garage(p,B,g,A) if A is not None and g.area<=4600 else g
+    except Exception as e: print('garage',repr(e),file=sys.stderr)
+    F,test=roof(A,g,g is not g1) if A is not None and len(A)>500 else (None,{'pass':False}); why='' if A is not None else 'scan'
     if g.area<=4600:
         old=more() if callable(more) else more
         if old and F and test['pass']:
@@ -48,13 +80,13 @@ def shape(addr,p,B,R,name,A,more=None):
                 test.update(again=round(v,2),against=lidar.year(old[0]))
                 if v<.55 and lidar.year(old[0])>=2013: test['pass']=False; why='scans' # the two flights show different roofs
         elif old and not test['pass'] and lidar.year(old[0])>=2012:
-            F2,t2=roof(old[1],g)
+            F2,t2=roof(old[1],g,g is not g1)
             if t2['pass']: F,test,name,A=F2,t2,*old
     if F and test['pass'] and not sane(F): test['pass']=False
     if A is not None and reach(g)>min(-A[:,0].min(),A[:,0].max(),-A[:,1].min(),A[:,1].max())+1: test['pass']=False; why='scan' # part of the house is outside what was read
     if not clear: test['pass']=False; why='which'
     good=test['pass']
-    spec=emit.build(F,g,street(p,R() if callable(R) else R,addr),dict(rough=not F,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(f['area'] for f in spec['real']['facets']); hid=sum(tri(f['pts']) for f in spec['real']['facets'])/area-1
+    spec=emit.build(F,g,street(p,R() if callable(R) else R,addr),dict(rough=not F,A=A,sheds=lambda:sheds(p,B,g,A),turn=int(os.environ.get('TURN',0)))); area=sum(f['area'] for f in spec['real']['facets']); hid=sum(tri(f['pts']) for f in spec['real']['facets'])/area-1
     points=spec.pop('scan',None); test['leaks']=spec.pop('leaks')
     if test['leaks']>.01: good=test['pass']=False
     if not good: test['why']=why or 'fit'
