@@ -13,19 +13,17 @@
 </head>
 <body data-view="start">
 <div id="stage"></div>
-<header><a href="./" id="home"></a></header>
+<header><a href="./" id="home"></a><p id="where" hidden><span></span><button data-act="again">Change</button></p></header>
 <main>
-  <section id="start">
-    <h1>See your roof. Get your price.</h1>
-    <form id="ask">
-      <input id="addr" name="address" aria-label="Your home address" placeholder="Your home address" autocomplete="off" enterkeyhint="go" maxlength="160" required>
-      <button>Get my price</button>
-    </form>
-    <p id="oops" role="alert" hidden></p>
-  </section>
+  <p id="say"></p>
+  <h1 id="big" class="sr" aria-live="polite"></h1>
+  <form id="ask">
+    <input id="addr" name="address" aria-label="Your home address" placeholder="Your home address" autocomplete="off" enterkeyhint="go" maxlength="160" required>
+    <button>Get my price</button>
+  </form>
+  <p id="oops" role="alert" hidden></p>
   <section id="work" aria-live="polite" hidden><h2 id="w1"></h2><p id="w2"></p></section>
-  <section id="result" hidden></section>
-  <p id="tip" hidden>Drag to turn your house</p>
+  <section id="dock" hidden></section>
 </main>
 <script src="roof.js" defer></script>
 <script src="prices.js" defer></script>
