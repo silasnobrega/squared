@@ -3,20 +3,22 @@
   const $ = s => document.querySelector(s), C = COMPANY, body = document.body, esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), usd = n => '$' + Math.round(n).toLocaleString('en-US'), num = n => Math.round(n).toLocaleString('en-US'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches, hundred = n => Math.round(n / 100) * 100;
   $('#home').textContent = C.name;
   const host = $('#stage');
-  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
+  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big', 'cap'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
   if (!real) { $('#big').classList.remove('sr'); $('#big').style.cssText = 'position:fixed;top:26%;left:0;right:0;text-align:center;font-size:clamp(44px,11vw,150px);line-height:1;letter-spacing:-.05em'; }
   let color = C.colors[0], shingle = C.shingles[0], now = null, turn = 0, tab = 'design', at = ''; // at: the address on screen or on its way
   stage.color(color.tones, true);
 
-  /* who gets which part of the screen: the giant words up top, the house below and a little in front of them */
+  /* who gets which part of the screen: the giant words up top in a space of their own, and the house below them */
   function room() {
-    const W = innerWidth, H = innerHeight, v = body.dataset.view, big = wide.matches, d = v === 'result' ? $('#dock').offsetHeight : 0, top = ($('#say').offsetHeight ? $('#say').getBoundingClientRect().bottom : 70) + (big ? 18 : 12);
-    const words = (h, w = big ? .94 : .9) => ({ x: W * (1 - w) / 2, y: top, w: W * w, h, pin: 0 });
-    if (v === 'start') { const f = H - $('#say').getBoundingClientRect().top + 10; stage.big(null, { ...words(H * (big ? .30 : .2), .92), y: big ? Math.min(92, H * .11) : 64, fit: '' }); stage.room(big ? { x: 0, y: H * .27, w: W, h: H - f - H * .27 } : { x: 0, y: H * .24, w: W, h: H - f - H * .26 }); }
-    else if (v === 'work') stage.room({ x: 0, y: H * .25, w: W, h: H * .47 });
-    else if (tab === 'price') { const h = H * (big ? .13 : .085); stage.big(null, { ...words(h), pin: 1 }); stage.room(big ? { x: W * .17, y: top + h * 1.15, w: W * .46, h: H - 36 - top - h * 1.15 - 70 } : { x: 10, y: top + h * 1.15, w: W * .56, h: H - d - top - h * 1.2 }); }
-    else if (tab === 'measure') { const h = H * (big ? .15 : .085); stage.big(null, { ...words(h), pin: 1 }); stage.room({ x: W * .05, y: top + h * 1.2, w: W * .9, h: H - d - top - h * 1.2 - 14 }); }
-    else { const h = H * (now && !now.sure ? big ? .17 : .1 : big ? .29 : .2); stage.big(null, now && !now.h.points ? { ...words(h), y: H * .36 } : words(h)); const y = top + Math.min(h, W * (big ? .94 : .9) / (now?.long || 7) * 1.25) * .8; stage.room({ x: W * .03, y, w: W * .94, h: H - y - (big ? d * .55 + 24 : d + 8) }); }
+    const W = innerWidth, H = innerHeight, v = body.dataset.view, big = wide.matches, d = v === 'result' ? $('#dock').offsetHeight : 0, top = ($('#say').offsetHeight ? $('#say').getBoundingClientRect().bottom : 70) + (big ? 20 : 16), side = big ? W * .04 : 14;
+    const under = (w, h, y = top) => { const b = { x: W * (1 - w) / 2, y, w: W * w, h: H * h }, t = said.at || ' '; stage.big(null, b); return y + (+stage.cap(t, b) || b.h) * (/[gpqy]/.test(t) ? 1.3 : 1.16) + H * (big ? .022 : .018); }; // where the words end
+    const house = (y, end, x = side, w = W - side * 2) => stage.room({ x, y, w, h: Math.max(60, end - y) });
+    if (v === 'start') { const y = under(big ? .8 : .88, big ? .17 : .22, big ? Math.min(96, H * .115) : Math.max(64, H * .1)); house(y, $('#say').getBoundingClientRect().top - (big ? 20 : 14)); }
+    else if (v === 'work') house(H * (big ? .42 : .39), H * .71); // close to where the price will leave it
+    else if (now && !now.h.points && !now.sure) under(.9, .17, H * .36);
+    else if (tab === 'price') { const y = under(big ? .8 : .9, big ? .12 : .085); big ? house(y, H - (H < 500 ? 64 : 90), W * .17, W * .46) : house(y, H - d - 10, 10, W * .56); }
+    else if (tab === 'measure') house(under(big ? .8 : .9, big ? .12 : .085), H - d - 14);
+    else house(under(big ? .9 : .88, big ? .19 : .2), H - (big ? d * .55 + 24 : d + 12));
   }
   /* nothing is ever cut: a part of the page that leaves is copied where it stood and fades out, while the next one comes in */
   function ghost(el, to = el?.parentElement) {
@@ -28,7 +30,8 @@
   function view(v) { body.dataset.view = v; body.classList.remove('typing'); $('#work').hidden = v !== 'work'; $('#dock').hidden = $('#where').hidden = v !== 'result'; room(); }
   function say(t, fine = '') { const e = $('#say'); if (e.textContent === (fine ? t + ' ' + fine : t)) return; ghost(e); e.textContent = t; if (fine) { const s = document.createElement('small'); s.textContent = fine; e.append(' ', s); } e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); }
   const HELLO = ['Price a new roof', 'Type your address to see your house in 3D and what a new roof costs.', "It's free, and you don't have to give your phone number."]; // also in index.html, for the first paint
-  function words(t) { $('#big').textContent = t; stage.big(t); }
+  const said = { at: '' };
+  function words(t) { const two = t === HELLO[0] && !wide.matches; said.at = two ? 'Price a\nnew roof' : t; $('#big').textContent = t; stage.big(said.at); room(); }
   const clean = () => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#dock').innerHTML = ''; };
   const quiet = () => { if (location.hash) history.pushState(null, '', location.pathname); };
   async function home(msg) { const me = ++turn; leave('start'); now = null; at = ''; tab = 'design'; shingle = C.shingles[0]; clean(); say(HELLO[1], HELLO[2]); words(HELLO[0]); view('start'); const o = $('#oops'); o.hidden = !msg; o.textContent = msg || ''; if (/try again/i.test(msg || '') && $('#addr').value) { const b = document.createElement('button'); b.textContent = 'Try again'; b.onclick = () => $('#ask').requestSubmit(); o.append(b); } document.title = `${C.name}: what a new roof costs on your house`; const d = await sample; if (me === turn && d) stage.show(d.spec, d.points, true, false, () => { }, color.tones); }
@@ -36,7 +39,7 @@
   const tell = (a, b = '') => { for (const [k, t] of [['#w1', a], ['#w2', b]]) { const e = $(k); if (e.textContent === t) continue; ghost(e); e.textContent = t; e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); } };
   async function ask(q) { const r = await fetch('api/quote?' + new URLSearchParams({ ...q, v: 6 })), d = await r.json().catch(() => null); if (!d) throw Error('The quote did not load. Please try again.'); if (d.err) throw Error(d.err); return d; }
   async function go(addr) {
-    addr = addr.trim(); if (!addr) return; leave('work'); clean(); now = null; at = addr; if (read() !== addr) history.pushState(null, '', '#' + encodeURIComponent(addr)); const me = ++turn, line = addr.split(',')[0].replace(/\d+(ST|ND|RD|TH)\b|\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase()); document.activeElement?.blur(); $('#oops').hidden = true; say(''); view('work'); tell('Finding your house', line); $('#big').textContent = ''; stage.wait();
+    addr = addr.trim(); if (!addr) return; leave('work'); clean(); now = null; at = addr; if (read() !== addr) history.pushState(null, '', '#' + encodeURIComponent(addr)); const me = ++turn, line = addr.split(',')[0].replace(/\d+(ST|ND|RD|TH)\b|\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase()); document.activeElement?.blur(); $('#oops').hidden = true; say(''); view('work'); tell('Finding your house', line); $('#big').textContent = said.at = ''; stage.wait();
     const late = setTimeout(() => me === turn && tell($('#w1').textContent, 'Still going. The first one takes longer.'), 9000), later = setTimeout(() => me === turn && tell($('#w1').textContent, 'The scan for this area is slow to load. It can take about a minute.'), 20000);
     try {
       const { at: spot } = await ask({ find: addr }); if (me !== turn) return; tell('Reading the laser scan', line);
@@ -58,10 +61,10 @@
     fit: ["We can't confirm the shape of this roof yet", "This is the real laser scan of your lot{y}. The roof we drew from it didn't match closely enough to show you."] };
   function headline() { // the one big fact of each view
     const { h, m, sure } = now, p = cost(), q = h.test;
-    if (h.many) { now.long = 12; say('This building is large and may hold several homes, so we can measure it but not price your part.'); if (tab !== 'measure') return words("Let's visit"); }
-    if (tab === 'measure') { now.long = 11; const near = h.range ? `${h.range[0].toFixed(1)} to ${h.range[1].toFixed(1)} squares` : ''; say(near && q?.hit ? `Most likely ${near}. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit && !wide.matches ? `${m.sq.toFixed(1)} squares. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
-    if (!sure) { now.long = 17; say(`${h.points ? (WHY[q?.why] || WHY.fit)[0] : 'No laser scan covers this house yet'}, so this is a wide range.`, FINE); return words(`${usd(p.low)} – ${usd(p.high)}`); }
-    now.long = 7; say(tab === 'price' ? `${num(m.area)} sq ft of roof at ${usd(p.square)} per square (100 sq ft).` : `Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`, FINE); words(usd(hundred(p.total)));
+    if (h.many) { say('This building is large and may hold several homes, so we can measure it but not price your part.'); if (tab !== 'measure') return words("Let's visit"); }
+    if (tab === 'measure') { const near = h.range ? `${h.range[0].toFixed(1)} to ${h.range[1].toFixed(1)} squares` : ''; say(near && q?.hit ? `Most likely ${near}. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit && !wide.matches ? `${m.sq.toFixed(1)} squares. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
+    if (!sure) { say(`${h.points ? (WHY[q?.why] || WHY.fit)[0] : 'No laser scan covers this house yet'}, so this is a wide range.`, FINE); return words(`${usd(p.low)} – ${usd(p.high)}`); }
+    say(tab === 'price' ? `${num(m.area)} sq ft of roof at ${usd(p.square)} per square (100 sq ft).` : `Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`, FINE); words(usd(hundred(p.total)));
   }
   function dock() {
     const { h, m, sure } = now, T = [['design', 'Design'], ['measure', 'Measurements'], ...(h.many ? [] : [['price', 'Price']])], off = `<button class="go" data-act="book"${now.booked ? ' disabled' : ''}>${now.booked ? 'Roof check requested' : 'Book a free roof check'}</button>`; let left = '', top = '';
@@ -77,7 +80,7 @@
   }
   function layers() { // the price, as the roof coming apart
     const W = wide.matches, low = innerHeight < 500, R = cost().rows, sum = part => R.filter(r => r.part === part).reduce((a, r) => a + r.cost, 0), L = [[3, 'caps', 'Ridge and hip caps'], [2, 'shingles', W ? `${shingle.name} shingles` : 'New shingles'], [1, 'under', W ? 'Underlayment, ice shield and edge' : 'Underlayment']];
-    stage.layers([...L.map(([k, part, n]) => ({ k, v: sum(part), n })).filter(o => o.v), { k: 0, v: sum('off'), n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 40 : W ? 56 : innerHeight < 640 ? 39 : 46 })));
+    stage.layers([...L.map(([k, part, n]) => ({ k, v: sum(part), n })).filter(o => o.v), { k: 0, v: sum('off'), n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 33 : W ? 56 : innerHeight < 620 ? 33 : innerHeight < 640 ? 39 : 46 })));
   }
   function show(t) { const was = tab; if (t === was) return; tab = t; now.pick = null; dock(); if (t === 'price') layers(); stage.view(t === 'measure' ? 'plan' : t === 'price' ? 'layers' : 'hero'); headline(); room(); $(`[data-tab=${t}]`).focus({ preventScroll: true }); }
   function lines() { // every line of the price, and where the numbers come from
@@ -134,7 +137,7 @@
   const typing = on => { const f = $('#ask'), a = f.getBoundingClientRect().top; if (body.classList.contains('typing') === on) return; body.classList.toggle('typing', on); const d = a - f.getBoundingClientRect().top; if (!calm && a && Math.abs(d) > 1) f.animate({ transform: [`translateY(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.2,.7,.1,1)' }); }; // on a phone the address box glides up above the keyboard
   $('#addr').addEventListener('focus', () => typing(true)); $('#addr').addEventListener('blur', () => setTimeout(() => document.activeElement !== $('#addr') && typing(false), 120));
   $('#home').addEventListener('click', e => { e.preventDefault(); quiet(); $('#addr').value = ''; home(); });
-  addEventListener('resize', () => { room(); if (tab === 'price' && now) layers(); }); addEventListener('popstate', () => { const a = read(); if (a === at) return; $('#addr').value = a; if (a) go(a); else home(); }); // the browser's back and forward buttons
+  addEventListener('resize', () => { if (body.dataset.view === 'start') words(HELLO[0]); room(); if (tab === 'price' && now) layers(); }); addEventListener('popstate', () => { const a = read(); if (a === at) return; $('#addr').value = a; if (a) go(a); else home(); }); // the browser's back and forward buttons
   const read = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } }, first = read();
   document.fonts.load('600 100px Geist').catch(() => { }).then(() => { if (first) { $('#addr').value = first; go(first); } else home(); });
 })();
