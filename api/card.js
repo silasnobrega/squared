@@ -1,13 +1,13 @@
 /* One homeowner's own card. The long random key in their link is the only way in, and the answer holds only what the card shows: never the job, phone, notes, costs or photos.
    GET  /api/card?key=KEY          the card
-   POST /api/card {key, hue}       they picked a shingle color */
+   POST /api/card {key, hue}       they picked a shingle color
+   POST /api/card {key, pick:{d,at}} or {key, yes:TOTAL} or {key, ask:'text'} or {key, stop:1}   see press() in _office.js */
 import { on, local, PUBLIC, db, change, json, ours } from './_db.js';
+import { keyOf, can, slots, company, press, deliver, within } from './_office.js';
 
 const KEY = /^[A-Za-z0-9]{24}$/, HUES = ['charcoal', 'weathered', 'pewter', 'harbor', 'forest', 'brick'], PICK = ['quote', 'approved', 'booked'];
 const SHOWN = ['k', 'kind', 'co', 'me', 'first', 'addr', 'insurer', 'crew', 'date', 'time', 'saw', 'dep', 'total', 'paid', 'ded', 'last', 'now', 'part', 'sheet', 'warranty', 'hue', 'offer', 'ask', 'won'];
 const gone = () => json({ err: 'This link doesn’t open a card. Ask your roofer for a new one.' }, 404);
-/* the same key the CRM files a house under: see keyOf in public/crm/homes.js */
-const keyOf = a => { let x = 0xdeadbeef, y = 0x41c6ce57; for (const c of String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()) { const k = c.charCodeAt(0); x = Math.imul(x ^ k, 2654435761); y = Math.imul(y ^ k, 1597334677); } x = Math.imul(x ^ x >>> 16, 2246822507) ^ Math.imul(y ^ y >>> 13, 3266489909); y = Math.imul(y ^ y >>> 16, 2246822507) ^ Math.imul(x ^ x >>> 13, 3266489909); return 'h' + (4294967296 * (2097151 & y) + (x >>> 0)).toString(36).padStart(11, '0'); };
 const FIND = `from docs where k like 'jobs/%' and v->'card'->>'key' = $1`;
 export function shown(j, house) {
   const C = j?.card, sent = Array.isArray(C?.sent) ? C.sent : []; if (!sent.length || j.stage === 'lost') return null;
@@ -20,10 +20,13 @@ async function handle(req) {
   if (req.method === 'GET') {
     const key = new URL(req.url, 'https://x').searchParams.get('key') || ''; if (!KEY.test(key)) return gone();
     const d = await db(), j = (await d.query(`select v ${FIND}`, [key])).rows[0]?.v; if (!j) return gone();
-    const h = (await d.query('select v from docs where k = $1', ['houses/' + keyOf(j.addr)])).rows[0]?.v, r = shown(j, h); return r ? json(r) : gone();
+    const h = (await d.query('select v from docs where k = $1', ['houses/' + keyOf(j.addr)])).rows[0]?.v, r = shown(j, h); if (!r) return gone();
+    const co = await company(d), may = can(j, co), L = may.pick || may.move ? slots(co, (await d.query(`select v from docs where k like 'jobs/%' and v is not null and v->>'stage' in ('inspect', 'claim', 'build')`)).rows.map(x => x.v), j.id) : []; return json({ ...r, can: may, slots: L, ...(co.office?.on && co.tel ? { tel: String(co.tel) } : {}) });
   }
   if (!ours(req)) return json({ err: 'That did not come from this site.' }, 403);
-  const raw = await req.text(); let b; try { b = raw.length < 500 && JSON.parse(raw); } catch { /* refused below */ } if (!KEY.test(b?.key || '') || !HUES.includes(b.hue)) return gone();
+  const raw = await req.text(); let b; try { b = raw.length < 4000 && JSON.parse(raw); } catch { /* refused below */ } if (!KEY.test(b?.key || '')) return gone();
+  const P = b.pick; if (P && Number.isInteger(P.d) && /^\d\d:\d\d$/.test(P.at) || Number.isInteger(b.yes) && b.yes > 0 || typeof b.ask === 'string' || b.stop === 1) { const err = await press(b.key, b); if (err === 'gone') return gone(); if (err) return json({ err }, 409); await within(3000, deliver().catch(e => console.error('mail', e?.message))); return json({ ok: true }); }
+  if (!HUES.includes(b.hue)) return gone();
   const ok = await change(async c => {
     const r = (await c.query(`select k, v ${FIND} for update`, [b.key])).rows[0]; if (!r || !PICK.includes(r.v.card?.sent?.at(-1)?.k) || r.v.ordered) return false; if (r.v.hue === b.hue) return true;
     await c.query(`update docs set v = jsonb_set(v, '{hue}', to_jsonb($2::text)), seq = nextval('docs_seq'), at = now() where k = $1`, [r.k, b.hue]); return true;

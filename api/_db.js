@@ -14,6 +14,7 @@ const TABLES = `
   create table if not exists docs (k text primary key, v jsonb, seq bigint not null, at timestamptz not null default now());
   create index if not exists docs_seq_i on docs (seq);
   create index if not exists docs_card_i on docs ((v->'card'->>'key')) where k like 'jobs/%';
+  create table if not exists mail (id text primary key, job text not null default '', m jsonb not null, state text not null default 'wait', tries int not null default 0, at timestamptz not null default now());
   create table if not exists passes (h text primary key, kind text not null, exp timestamptz not null);`;
 export async function db() {
   if (!on()) throw Object.assign(Error('no database'), { code: 'off' });
