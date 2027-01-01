@@ -1,0 +1,1 @@
+{"name":"squared-stage","private":true,"type":"module","scripts":{"build":"esbuild src/stage.js --bundle --minify --format=iife --target=es2022 --outfile=../public/stage.js && esbuild src/bake.js --bundle --minify --format=iife --target=es2022 --outfile=../public/bake.js"},"dependencies":{"@fontsource-variable/geist":"^6.0.2","esbuild":"^0.28.2","three":"^0.188.0"}}

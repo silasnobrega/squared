@@ -151,7 +151,20 @@ def build(F,poly,road,info):
     doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
     size=math.hypot(L,W)*1.04
     spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))
+    spec['scan']=scan(info.get('A'),rot,th,F,k,x0,y0,g0,U,size,L,W)
     return spec
+def scan(A,rot,th,F,k,x0,y0,g0,U,size,L,W):
+    """The laser points themselves, in the drawing's own feet: the house, then what stands around it, then the ground. Thinned, and packed as tenths of a foot."""
+    import base64
+    if A is None or not len(A): return None
+    q=A[(A[:,3]!=7)&(A[:,3]!=18)]; x,y=rot(q[:,0],q[:,1]); own=contains_xy(U.buffer(1.2),x,y); g=q[:,3]==2
+    base=F['base'] if F else float(np.median(q[g,2])) if g.any() else float(q[:,2].min())
+    for _ in range(k): x,y=-y,x
+    x,y,z=x-x0,y-y0,q[:,2]-base-g0; near=(np.hypot(x-L/2,y-W/2)<size*1.05)&(z<120)&(z>-60); gh=np.median(z[near&g]) if (near&g).any() else 0
+    R=np.random.default_rng(5); out=[]; n=[]
+    for m,most in((near&own&~g&(z>gh+5),6000),(near&~own&~g,12500),(near&g,5500)):
+        i=np.where(m)[0]; i=R.permutation(i)[:most]; n.append(len(i)); out.append(np.c_[x[i],y[i],z[i]])
+    P=np.round(np.vstack(out)*10).clip(-32000,32000).astype('<i2'); return dict(n=n,seen=int(near.sum()),xyz=base64.b64encode(P.tobytes()).decode())
 def trees(A,back,rot,th,F,L,W,size,g0,paved):
     """The lot's own tall trees, where the scan saw them. Ones that would hide the front are left out."""
     if A is None or F is None: return []

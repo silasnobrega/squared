@@ -5,9 +5,10 @@ window.COMPANY = {
     { id: 'arch', name: 'Architectural', about: 'The standard choice', square: 330 },
     { id: 'impact', name: 'Impact rated', about: 'Thicker, made for hail', square: 425 },
   ],
+  /* each color is three tones, dark to light, the way real shingles are blended. The middle one is the button. */
   colors: [
-    { name: 'Charcoal', hue: '#62656b' }, { name: 'Weathered wood', hue: '#a08a70' }, { name: 'Pewter', hue: '#b0b3b2' },
-    { name: 'Harbor blue', hue: '#6c849b' }, { name: 'Forest', hue: '#5f7a66' }, { name: 'Brick red', hue: '#a9584a' },
+    { name: 'Charcoal', tones: ['#222427', '#383b40', '#585c62'] }, { name: 'Weathered wood', tones: ['#41382e', '#645544', '#877762'] }, { name: 'Pewter', tones: ['#62666a', '#85898c', '#a5a8aa'] },
+    { name: 'Harbor blue', tones: ['#27353f', '#3d5163', '#5d7488'] }, { name: 'Forest', tones: ['#232e27', '#36483c', '#52665a'] }, { name: 'Brick red', tones: ['#42201a', '#6b3026', '#8e4a3c'] },
   ],
   tearOff: 110,      // per square (100 sq ft): take off the old roof and haul it away
   flat: 680,         // per square of nearly flat roof, where shingles can't go

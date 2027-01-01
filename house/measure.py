@@ -21,7 +21,8 @@ def shape(addr,p,B,R,name,A):
     F=fit.fit(A,g) if A is not None and len(A)>500 else None
     good=bool(F) and F['ok']>=.78 and F['cover']>=.62
     spec=emit.build(F,g,street(p,R,addr),dict(rough=not good,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(tri(f['pts']) for f in spec['real']['facets'])
-    return dict(spec=spec,how='measured' if good else 'rough',ok=round(F['ok'],2) if F else 0,cover=round(F['cover'],2) if F else 0,year=lidar.year(name) if name else 0,sq=round(area/100,1),scan=name,many=int(g.area>4600))
+    points=spec.pop('scan',None)
+    return dict(spec=spec,points=points,how='measured' if good else 'rough',ok=round(F['ok'],2) if F else 0,cover=round(F['cover'],2) if F else 0,year=lidar.year(name) if name else 0,sq=round(area/100,1),scan=name,many=int(g.area>4600))
 def tri(P):
     v=[0,0,0]
     for a,b in zip(P,P[1:]+P[:1]): v=[v[0]+a[1]*b[2]-a[2]*b[1],v[1]+a[2]*b[0]-a[0]*b[2],v[2]+a[0]*b[1]-a[1]*b[0]]

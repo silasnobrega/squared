@@ -1,0 +1,215 @@
+/* stage.js: the whole picture. One continuous shot: laser points gather into the visitor's own lot, a line crosses, and the house is there.
+   The house is one draw call with its soft light worked out beforehand (bake.js), so it looks the same moving as it does still. */
+import { WebGLRenderer, Scene, PerspectiveCamera, OrthographicCamera, BufferGeometry, InstancedBufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, BufferAttribute, Mesh, Points, PlaneGeometry, ShaderMaterial, DataTexture, WebGLRenderTarget, Vector2, Vector3, Color, ShapeUtils, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping, DoubleSide, AdditiveBlending, NoBlending, GLSL3, RGBAFormat } from 'three';
+
+const RAD = Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, UP = new Vector3(0, 1, 0);
+const LAMPS = [{ d: [-.8, .74, .34], size: .2 }, { d: [.62, .5, -.72], size: .26 }], dirs = LAMPS.map(l => new Vector3(...l.d).normalize());
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), smooth = k => k * k * (3 - 2 * k);
+
+/* ---------- helpers on their own thread ---------- */
+let worker = null, jobs = new Map(), jid = 0;
+const ask = (job, arg) => new Promise((ok, no) => { worker ||= Object.assign(new Worker('bake.js'), { onmessage: e => { jobs.get(e.data.id).ok(e.data.o); jobs.delete(e.data.id); }, onerror: e => { jobs.forEach(j => j.no(e)); jobs.clear(); } }); jobs.set(++jid, { ok, no }); worker.postMessage({ id: jid, job, arg }); });
+
+/* ---------- surfaces ---------- */
+const V_HOUSE = `
+in vec2 aL; in vec4 aX; in vec2 aK; out vec3 vP,vN; out vec2 vU,vL; out vec4 vX; flat out vec2 vK;
+void main(){vP=position;vN=normal;vU=uv;vL=aL;vX=aX;vK=aK;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+const SWEEP = `uniform vec2 uDir;uniform float uSweep,uSwatch;`;
+const F_HOUSE = `
+precision highp float; in vec3 vP,vN; in vec2 vU,vL; in vec4 vX; flat in vec2 vK; out vec4 o;
+uniform sampler2D tData,tNor,tLight; uniform vec3 uA[3],uB[3],uKey,uRim,uBlue; uniform float uFocus,uPlan,uFacet,uGlow; ${SWEEP}
+float ggx(vec3 n,vec3 v,vec3 l,float r){vec3 h=normalize(v+l);float a=r*r,d=max(dot(n,h),0.),k=d*d*(a*a-1.)+1.;return a*a/(3.14*k*k+1e-4)*pow(1.-max(dot(v,h),0.),5.)*.9+a*a/(3.14*k*k+1e-4)*.04;}
+vec3 tones(vec3 p[3],float t){return t<.5?mix(p[0],p[1],t*2.):mix(p[1],p[2],t*2.-1.);}
+vec3 room(vec2 q,vec3 d,float r){ // a lit room behind the glass, so the windows have depth as the camera moves
+  vec3 lo=vec3(-5.5,-5.,0.),hi=vec3(5.5,3.6,12.);d.z=max(d.z,.02);vec3 t=(mix(lo,hi,step(0.,d))-vec3(q,0.))/(d+sign(d)*1e-4);float m=min(t.x,min(t.y,t.z));vec3 h=vec3(q,0.)+d*m;
+  vec3 L=vec3((r-.5)*5.,2.6,5.5);float f=1./(1.+dot(h-L,h-L)*.045);float wall=m==t.y?(d.y>0.?1.15:.3):(m==t.z?.85:.65);return vec3(1.,.80,.57)*f*wall;}
+void main(){
+  float s=dot(vP.xz,uDir)-uSweep;if(s>0.)discard;
+  float kind=vK.x;vec3 N=normalize(vN),V=normalize(cameraPosition-vP);if(!gl_FrontFacing&&kind<.5)N=N;
+  vec3 U=abs(N.y)>.999?vec3(1,0,0):normalize(cross(vec3(0,1,0),N)),W=cross(N,U);vec3 vis=vX.w>=0.?vec3(vX.w):texture(tLight,vL).rgb;
+  vec3 alb=vec3(.6);float rough=.8,ao=1.;vec3 em=vec3(0);
+  if(kind<1.5){ // shingles
+    vec2 q=vU/20.;vec4 t=texture(tData,q);vec3 n=texture(tNor,q).xyz*2.-1.;if(kind>.5)n=vec3(0,0,1);float big=texture(tData,q*.113+.31).b*.0+texture(tData,q*.06).r;
+    float tone=clamp(t.r*.86+(t.b-.5)*.36+(big-.5)*.1+.06,0.,1.);bool old=dot(vP.xz,uDir)>uSwatch;alb=old?tones(uB,tone):tones(uA,tone);ao=t.g;rough=.86;N=normalize(U*n.x+W*n.y+N*max(n.z,.2));
+    float sel=uFacet>=0.?(abs(vK.y-uFacet)<.5?1.:0.):uFacet<-1.5?1.:0.;alb=mix(alb,alb*.35+uBlue*.34,sel*uFocus);em+=uBlue*.16*sel*uFocus;
+  } else if(kind<2.5){ // lap siding
+    float y=vP.y/.62,f=fract(y),w=fwidth(y),l=smoothstep(.0,.16+w,f)*(1.-smoothstep(1.-w*.5,1.,f)*.0);alb=vec3(.58,.585,.59);ao=mix(.52,1.,mix(l,.9,clamp(w*1.6,0.,1.)));N=normalize(N+vec3(0,-.12*(1.-f),0));rough=.62;
+  } else if(kind<3.5){alb=vec3(.66);rough=.45;} // trim
+  else if(kind<4.5){ // glass
+    vec3 d=vec3(dot(-V,U),-V.y,dot(-V,-N));vec2 q=vU;float lit=vX.z>.34?1.:.035;em=room(q,d,vX.z)*lit*2.7*uGlow;float fr=.04+.96*pow(1.-max(dot(N,V),0.),5.);vec3 R=reflect(-V,N);float sky=smoothstep(.0,.5,R.y)*.25+smoothstep(.93,.99,dot(R,uKey))*3.;em=em*(1.-fr)+sky*fr;alb=vec3(.01);rough=.08;
+  } else if(kind<5.5){alb=vec3(.016);rough=.38;} // black metal
+  else if(kind<6.5){ // garage door
+    float y=vU.y/1.85,f=fract(y),w=fwidth(y);ao=.25+.75*smoothstep(0.,.05+w,min(f,1.-f));alb=vec3(.05);rough=.42;
+  } else {alb=vec3(.17);rough=.95;ao=.8+.2*smoothstep(-.02,.02,fract(vP.y*1.5)-.06);} // concrete
+  float k=max(dot(N,uKey),0.)*vis.g,r=max(dot(N,uRim),0.)*vis.b,sky=.5+.5*N.y;
+  vec3 cK=vec3(1.,.97,.93)*1.25,cR=vec3(.88,.93,1.)*.92;
+  vec3 c=alb*(k*cK+r*cR+vis.r*ao*mix(vec3(.02),vec3(.158,.166,.18),sky)+.004)*mix(1.,ao,.75);
+  c+=(ggx(N,V,uKey,rough)*k*cK+ggx(N,V,uRim,rough)*max(r,.0)*cR)*ao+em;
+  float fr=pow(1.-max(dot(normalize(vN),V),0.),4.);c+=fr*vis.b*.05*vec3(.8,.9,1.);
+  c*=mix(1.,.5,uPlan*(1.-uFocus*.0));
+  float e=max(smoothstep(.8,0.,-s),0.),e2=smoothstep(.5,0.,abs(dot(vP.xz,uDir)-uSwatch))*step(kind,1.5);c+=(e*5.+e2*1.6)*vec3(.55,.72,1.);
+  o=vec4(c,1.);}`;
+const V_GROUND = `out vec3 vP,vN;out vec2 vU;void main(){vP=position;vN=normal;vU=uv;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+const F_GROUND = `
+precision highp float;in vec3 vP,vN;in vec2 vU;out vec4 o;uniform sampler2D tGround;uniform vec3 uKey,uRim;uniform float uR,uPlan;${SWEEP}
+void main(){float s=dot(vP.xz,uDir)-uSweep;if(s>0.)discard;vec3 N=normalize(vN),vis=texture(tGround,vU).rgb,V=normalize(cameraPosition-vP);float d=length(vP.xz)/uR,fade=1.-smoothstep(.3,1.,d);
+  float k=max(dot(N,uKey),0.)*vis.g;vec3 c=vec3(.030,.031,.034)*(k*.62+max(dot(N,uRim),0.)*vis.b*.4+vis.r*.14);
+  float y=vP.y,w=fwidth(y),l=1.-smoothstep(w*.55,w*1.6,abs(fract(y-.5)-.5)),five=1.-smoothstep(w*.55,w*1.7,abs(fract(y/5.-.5)-.5)*5.);l*=1.-smoothstep(.12,.45,w);five*=1.-smoothstep(.5,1.4,w); // one line for every foot the land climbs
+  c+=vec3(.75,.85,1.)*(l*.016+five*.036)*(.35+.65*vis.r);c*=fade*fade;c+=smoothstep(.9,0.,-s)*fade*vec3(.3,.42,.7)*.7;o=vec4(c,1.);}`;
+const V_POINTS = `
+in vec3 aTo;in vec2 aC;out float vA;out vec3 vCol;uniform float uM,uPx,uT,uHouse,uSize,uOut,uMid,uNearCut;${SWEEP}
+void main(){float h=aC.y,t=clamp(uM*1.7-h*.7,0.,1.);t=t*t*t*(t*(6.*t-15.)+10.);vec3 p=mix(position,aTo,t);float mid=sin(t*3.14159);p+=vec3(sin(h*57.+p.z*.05),sin(h*91.)*.6,cos(h*73.+p.x*.05))*mid*uSize*.13;
+  p+=vec3(sin(uT*.5+h*40.),sin(uT*.4+h*70.),cos(uT*.45+h*55.))*uOut*(1.-uM)*1.4;
+  float own=step(aC.x,.5),grd=step(1.5,aC.x);vec4 m=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;float s=dot(p.xz,uDir)-uSweep,done=step(s,0.);
+  float b=mix(.34,.16,grd);b=mix(b,.95,own*step(.5,uM+uOut));float gone=done*max(own,grd);b*=1.-gone;b*=mix(1.,.5,done);
+  float front=smoothstep(uSize*.16,uSize*.5,dot(p.xz,normalize(cameraPosition.xz+vec2(1e-3))));b*=mix(1.,.03,front*done*uHouse);
+  b*=1.-smoothstep(.62,1.,length(p.xz)/(uSize*1.05))*.9;b+=exp(-abs(s)*.9)*1.6*step(.5,uM)*(1.-gone);vA=b;vCol=mix(vec3(.72,.82,1.),vec3(1.),own);
+  gl_PointSize=max(1.15,uPx*mix(.15,.13,grd)/-m.z);}`;
+const F_POINTS = `precision highp float;in float vA;in vec3 vCol;out vec4 o;void main(){if(vA<.004)discard;vec2 q=gl_PointCoord-.5;float d=1.-smoothstep(.28,.5,length(q));o=vec4(vCol*vA*d,1.);}`;
+const V_LINES = `
+in vec3 aA,aB;in float aT;out float vF,vS;out vec3 vP;uniform vec2 uRes;uniform float uW,uPick,uPx;
+void main(){vec4 a=projectionMatrix*viewMatrix*vec4(aA,1.),b=projectionMatrix*viewMatrix*vec4(aB,1.);vec2 d=(b.xy/b.w-a.xy/a.w)*uRes;d=normalize(d+1e-5);vF=abs(aT-uPick)<.5?1.:0.;vec4 p=position.x<.5?a:b;float w=uW*mix(1.,2.6,vF)+1.;vec2 n=vec2(-d.y,d.x)*position.y*w+d*(position.x*2.-1.)*w*.5;p.xy+=n/uRes*p.w;p.z-=.0004*p.w;vS=position.y*w;vP=mix(aA,aB,position.x);gl_Position=p;}`;
+const F_LINES = `precision highp float;in float vF,vS;in vec3 vP;out vec4 o;uniform float uW,uLine,uFocus;uniform vec3 uBlue;${SWEEP}void main(){if(dot(vP.xz,uDir)>uSweep)discard;float w=uW*mix(1.,2.6,vF),e=1.-smoothstep(w-.5,w+.8,abs(vS));float a=max(uLine*mix(.5,.3,uFocus),vF*uFocus)*e;if(a<.004)discard;o=vec4(mix(vec3(.9),uBlue*3.2+.12,vF*uFocus)*a,a);}`;
+const V_QUAD = `out vec2 vU;void main(){vU=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+const F_DOWN = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t;uniform vec2 p;uniform float first;vec3 g(float x,float y){vec3 c=min(texture(t,vU+vec2(x,y)*p).rgb,vec3(12.));if(first>.5){float l=max(c.r,max(c.g,c.b));c*=smoothstep(.75,1.8,l);}return c;}void main(){o=vec4(g(0.,0.)*.25+(g(-1.,-1.)+g(1.,-1.)+g(-1.,1.)+g(1.,1.))*.125+(g(-2.,0.)+g(2.,0.)+g(0.,2.)+g(0.,-2.))*.0625,1.);}`;
+const F_UP = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t,b;uniform vec2 p;uniform float k;void main(){vec3 c=texture(t,vU).rgb*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708;c+=texture(t,vU+vec2(cos(a),sin(a))*p).rgb*2.+texture(t,vU+vec2(cos(a+.785),sin(a+.785))*p*1.2).rgb;}o=vec4(texture(b,vU).rgb+c/16.*k,1.);}`;
+const F_OUT = `precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t,b;uniform vec2 uC;uniform float uAsp,uBack;
+vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}float h(vec2 p){return fract(52.98*fract(dot(p,vec2(.0671,.00584))));}
+void main(){vec3 c=texture(t,vU).rgb+texture(b,vU).rgb*.075;vec2 q=(vU-uC)*vec2(uAsp,1.);c+=vec3(.80,.88,1.)*.017*uBack*exp(-dot(q,q)*3.2);c=film(c*.92);c=mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));o=vec4(c+(h(gl_FragCoord.xy)-.5)/170.,1.);}`;
+
+window.Stage = function (host) {
+  let R; try { R = new WebGLRenderer({ antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }); } catch { return null; }
+  const cv = R.domElement; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'The house in 3D'); host.append(cv); const tags = document.createElement('div'); tags.className = 'tags'; host.append(tags);
+  R.autoClear = false; R.setClearColor(0, 1); const small = Math.min(screen.width, screen.height) < 700, scene = new Scene(), cam = new PerspectiveCamera(24, 1, 2, 2000);
+  const tex = (d, w, h, rep) => { const t = new DataTexture(d, w, h, RGBAFormat); t.magFilter = LinearFilter; t.minFilter = rep ? LinearMipmapLinearFilter : LinearFilter; t.generateMipmaps = !!rep; t.wrapS = t.wrapT = rep ? RepeatWrapping : ClampToEdgeWrapping; t.anisotropy = rep ? R.capabilities.getMaxAnisotropy() : 1; t.needsUpdate = true; return t; };
+  const grey = () => tex(new Uint8Array([128, 255, 128, 255]), 1, 1), pal = () => [new Color('#333'), new Color('#444'), new Color('#555')];
+  const U = { uDir: { value: new Vector2(1, 0) }, uSweep: { value: -1e4 }, uSwatch: { value: 1e5 }, uA: { value: pal() }, uB: { value: pal() }, uKey: { value: dirs[0] }, uRim: { value: dirs[1] }, uBlue: { value: new Color('#2f6bff') }, uFocus: { value: 0 }, uFacet: { value: -1 }, uPick: { value: -1 }, uPlan: { value: 0 }, uGlow: { value: 1 }, tData: { value: grey() }, tNor: { value: tex(new Uint8Array([128, 128, 255, 255]), 1, 1) }, tLight: { value: grey() }, tGround: { value: grey() }, uR: { value: 90 }, uM: { value: 1 }, uPx: { value: 1000 }, uT: { value: 0 }, uHouse: { value: 0 }, uSize: { value: 90 }, uOut: { value: 0 }, uMid: { value: 0 }, uNearCut: { value: 0 }, uRes: { value: new Vector2(1, 1) }, uW: { value: 1 }, uLine: { value: 0 } };
+  const mat = (v, f, o = {}) => new ShaderMaterial({ glslVersion: GLSL3, vertexShader: v, fragmentShader: f, uniforms: U, side: DoubleSide, ...o });
+  const mHouse = mat(V_HOUSE, F_HOUSE), mGround = mat(V_GROUND, F_GROUND), mPts = mat(V_POINTS, F_POINTS, { transparent: true, blending: AdditiveBlending, depthWrite: false }), mLines = mat(V_LINES, F_LINES, { transparent: true, blending: AdditiveBlending, depthWrite: false });
+  ask('shingles', small ? 1024 : 2048).then(o => { U.tData.value = tex(o.data, o.S, o.S, 1); U.tNor.value = tex(o.nor, o.S, o.S, 1); }).catch(() => { });
+
+  /* ---------- building the house: every part into one list ---------- */
+  function make(spec) {
+    const q = spec.real, C = q.view.slice(0, 2), size = q.view[2], g = q.ground, w3 = (x, y, z) => new Vector3(x - C[0], z, C[1] - y), nv = n => new Vector3(n[0], n[2], -n[1]).normalize();
+    const lift = (x, y) => { const u = clamp((x - g.x0) / g.step, 0, g.nx - 1.001), v = clamp((y - g.y0) / g.step, 0, g.ny - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, z = (m, n) => g.z[n * g.nx + m]; return (z(i, j) * (1 - a) + z(i + 1, j) * a) * (1 - b) + (z(i, j + 1) * (1 - a) + z(i + 1, j + 1) * a) * b; };
+    const polys = [], add = (pts, n, kind, id) => { const u = Math.abs(n.y) > .999 ? new Vector3(1, 0, 0) : new Vector3().crossVectors(UP, n).normalize(), v = new Vector3().crossVectors(n, u), o = n.clone().multiplyScalar(pts[0].dot(n)), p2 = pts.map(p => [p.dot(u), p.dot(v)]), min = [Math.min(...p2.map(p => p[0])), Math.min(...p2.map(p => p[1]))], max = [Math.max(...p2.map(p => p[0])), Math.max(...p2.map(p => p[1]))]; const r = { pts, n, u, v, o, p2, min, max, kind, id }; polys.push(r); return r; };
+    const roofs = q.facets.map((f, i) => { const pts = f.pts.map(p => w3(p[0], p[1], p[2] + q.wall)), v = new Vector3(); pts.forEach((p, i) => v.add(new Vector3().crossVectors(p, pts[(i + 1) % pts.length]))); v.normalize(); if (v.y < 0) v.negate(); return add(pts, v, 0, i); });
+    const walls = q.walls.map(w => add(w.pts.map(p => w3(...p)), nv(w.n), w.k === 'found' ? 7 : 2, -1));
+    /* a sheet for the soft light, about half a foot to a dot */
+    const area = polys.reduce((a, p) => a + (p.max[0] - p.min[0] + 1.5) * (p.max[1] - p.min[1] + 1.5), 0), s = Math.max(.6, Math.sqrt(area / 30000)), W = 512; let x = 0, y = 0, rh = 0;
+    polys.map(p => p).sort((a, b) => (b.max[1] - b.min[1]) - (a.max[1] - a.min[1])).forEach(p => { const bw = Math.min(W, Math.ceil((p.max[0] - p.min[0]) / s) + 3), bh = Math.ceil((p.max[1] - p.min[1]) / s) + 3; if (x + bw > W) { x = 0; y += rh; rh = 0; } p.box = [x, y, bw, bh]; x += bw; rh = Math.max(rh, bh); }); const H = y + rh;
+    const at = (p, c) => [(p.box[0] + 1.5 + (c.dot(p.u) - p.min[0]) / s) / W, (p.box[1] + 1.5 + (c.dot(p.v) - p.min[1]) / s) / H];
+    const pos = [], nor = [], uv = [], aL = [], aX = [], aK = []; const put = (p, n, u, l, X, k, id) => { pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(u[0], u[1]); aL.push(l[0], l[1]); aX.push(...X); aK.push(k, id); };
+    const quad = (c, n, k, l, X = [0, 0, 0, -1], us, id = -1) => [0, 1, 2, 0, 2, 3].forEach(i => put(c[i], n, us ? us[i] : [0, 0], l, X, k, id));
+    const fill = (p, off = 0, kind = p.kind, vis = -1, flip) => { const ccw = ShapeUtils.area(p.p2.map(q => ({ x: q[0], y: q[1] }))) > 0, L = ccw ? p.pts.map((_, i) => i) : p.pts.map((_, i) => p.pts.length - 1 - i); ShapeUtils.triangulateShape(L.map(i => new Vector2(...p.p2[i])), []).forEach(t => t.forEach(i => { const c = p.pts[L[i]], n = flip ? p.n.clone().negate() : p.n; put(off ? c.clone().addScaledVector(UP, off) : c, n, p.p2[L[i]], at(p, c), [0, 0, 0, vis], kind, p.id); })); };
+    const T = .46; roofs.forEach(p => { fill(p); fill(p, -T, 3, .1, true); p.pts.forEach((a, i) => { const b = p.pts[(i + 1) % p.pts.length], d = b.clone().sub(a), n = new Vector3(-d.z, 0, d.x); if (n.length() < .05) return; n.normalize(); const m = p.pts.reduce((s, q) => s.add(q), new Vector3()).divideScalar(p.pts.length); if (n.dot(a.clone().sub(m)) < 0) n.negate(); const dn = c => c.clone().addScaledVector(UP, -T), l = at(p, a.clone().add(b).multiplyScalar(.5)); quad([a, b, dn(b), dn(a)], n, 3, l); }); });
+    walls.forEach(p => fill(p));
+    /* gutters, and a folded row of shingles over every ridge and hip */
+    const box = (c, a, b, n, hw, hh, d, k, l, X) => { const P = (i, j, e) => c.clone().addScaledVector(a, i * hw).addScaledVector(b, j * hh).addScaledVector(n, e * d), A = a.clone().negate(), B = b.clone().negate(), us = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]; quad([P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1)], n, k, l, X, us); quad([P(-1, 1, 0), P(1, 1, 0), P(1, 1, 1), P(-1, 1, 1)], b, k, l, X); quad([P(-1, -1, 0), P(1, -1, 0), P(1, -1, 1), P(-1, -1, 1)], B, k, l, X); quad([P(-1, -1, 0), P(-1, 1, 0), P(-1, 1, 1), P(-1, -1, 1)], A, k, l, X); quad([P(1, -1, 0), P(1, 1, 0), P(1, 1, 1), P(1, -1, 1)], a, k, l, X); };
+    const byId = Object.fromEntries(q.facets.map((f, i) => [f.id, roofs[i]])), e3 = p => w3(p[0], p[1], p[2] + q.wall);
+    q.edges.forEach(e => { const a = e3(e.a), b = e3(e.b), d = b.clone().sub(a), len = d.length(); if (len < .5) return; d.divideScalar(len); const mid = a.clone().add(b).multiplyScalar(.5);
+      if (e.type === 'ridge' || e.type === 'hip') e.facets.map(f => byId[f]).forEach(p => { const k = new Vector3().crossVectors(d, p.n).normalize(); const c = p.pts.reduce((s, q) => s.add(q), new Vector3()).divideScalar(p.pts.length); if (k.dot(c.sub(mid)) < 0) k.negate(); const up = p.n.clone().multiplyScalar(.09), o = c => c.clone().add(up), dn = c => c.clone().addScaledVector(k, .5).add(up); quad([o(a), o(b), dn(b), dn(a)], p.n, 1, at(p, mid.clone().addScaledVector(k, .3)), [0, 0, 0, -1], [[0, 0], [0, len], [.5, len], [.5, 0]], p.id); });
+      if (e.type === 'eave') { const p = byId[e.facets[0]], n = p.n.clone().setY(0); if (n.length() < .03) return; n.normalize(); const a2 = new Vector3().crossVectors(UP, n).normalize(); box(mid.clone().addScaledVector(UP, -.27), a2, UP, n, len / 2, .2, .36, 5, at(p, mid)); } });
+    /* windows and doors: black frames set into the wall */
+    let r = 5; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd();
+    q.open.forEach(o => { const n = nv([o.n[0], o.n[1], 0]), a = new Vector3().crossVectors(UP, n).normalize(), c = w3(o.at[0], o.at[1], (o.z0 + o.z1) / 2), hw = o.w / 2, hh = (o.z1 - o.z0) / 2, par = walls.filter(p => p.kind === 2 && p.n.dot(n) > .99).sort((p, q) => Math.abs(p.o.dot(n) - c.dot(n)) - Math.abs(q.o.dot(n) - c.dot(n)))[0], l = par ? at(par, c) : [0, 0], f = o.kind === 'garage' ? .22 : .17, glass = (c, hw, hh, v) => { const P = (i, j) => c.clone().addScaledVector(a, i * hw).addScaledVector(UP, j * hh).addScaledVector(n, .05), off = [c.clone().sub(w3(o.at[0], o.at[1], (o.z0 + o.z1) / 2)).dot(a), c.y - (o.z0 + o.z1) / 2]; quad([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], n, 4, l, [0, 0, v, -1], [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(u => [u[0] + off[0], u[1] + off[1]])); };
+      const bar = (i, j, w, h, d = .26) => box(c.clone().addScaledVector(a, i).addScaledVector(UP, j), a, UP, n, w, h, d, 5, l); bar(0, hh - f, hw, f); bar(0, f - hh, hw, f); bar(hw - f, 0, f, hh); bar(f - hw, 0, f, hh);
+      if (o.kind === 'door') { box(c.clone().addScaledVector(a, -hw * .22), a, UP, n, hw * .74 - f, hh - f, .12, 5, l); glass(c.clone().addScaledVector(a, hw * .7), hw * .3 - f * .6, hh - f, .8); box(c.clone().addScaledVector(a, hw * .24), a, UP, n, .05, hh * .42, .3, 3, l); }
+      else if (o.kind === 'garage') { const P = (i, j) => c.clone().addScaledVector(a, i * (hw - f)).addScaledVector(UP, j * (hh - f)).addScaledVector(n, .08), h2 = (hh - f) * 2; quad([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], n, 6, l, [0, 0, 0, -1], [[-hw, 0], [hw, 0], [hw, h2], [-hw, h2]]); }
+      else { glass(c, hw - f, hh - f, rnd()); bar(0, 0, .07, hh, .16); } });
+    const G = new BufferGeometry(); [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['aL', aL, 2], ['aX', aX, 4], ['aK', aK, 2]].forEach(([k, a, n]) => G.setAttribute(k, new Float32BufferAttribute(a, n)));
+    /* the land, from the same scan */
+    const Rg = size * 1.05, M = 96, gp = new PlaneGeometry(Rg * 2, Rg * 2, M, M); gp.rotateX(-Math.PI / 2); const ga = gp.attributes.position; for (let i = 0; i < ga.count; i++) ga.setY(i, lift(ga.getX(i) + C[0], C[1] - ga.getZ(i))); gp.computeVertexNormals(); const gu = gp.attributes.uv; for (let i = 0; i < gu.count; i++) gu.setXY(i, ga.getX(i) / (Rg * 2) + .5, ga.getZ(i) / (Rg * 2) + .5);
+    const n = 112, gy = new Float32Array(n * n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) gy[j * n + i] = lift(((i + .5) / n * 2 - 1) * Rg + C[0], C[1] - ((j + .5) / n * 2 - 1) * Rg);
+    /* every edge as a line */
+    const KEYS = ['eave', 'rake', 'ridge', 'hip', 'valley', 'step'], LG = new InstancedBufferGeometry(); LG.setAttribute('position', new Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0], 3)); const A = [], B = [], K = []; q.edges.forEach(e => { const a = e3(e.a), b = e3(e.b); A.push(a.x, a.y + .2, a.z); B.push(b.x, b.y + .2, b.z); K.push(KEYS.indexOf(e.type)); }); LG.setAttribute('aA', new InstancedBufferAttribute(new Float32Array(A), 3)); LG.setAttribute('aB', new InstancedBufferAttribute(new Float32Array(B), 3)); LG.setAttribute('aT', new InstancedBufferAttribute(new Float32Array(K), 1)); LG.instanceCount = K.length;
+    const arr = v => [v.x, v.y, v.z], lamp = ask('light', { polys: polys.map(p => ({ p: p.pts.map(arr), n: arr(p.n), u: arr(p.u), v: arr(p.v), o: arr(p.o), p2: p.p2, min: p.min, box: p.box })), W, H, s, lamps: LAMPS, ground: { n, w: Rg * 2, y: gy } });
+    const top = Math.max(...roofs.flatMap(p => p.pts.map(c => c.y))), xs = roofs.flatMap(p => p.pts.map(c => c.x)), zs = roofs.flatMap(p => p.pts.map(c => c.z));
+    return { G, gp, LG, C, size, top, half: [Math.max(...xs.map(Math.abs)), Math.max(...zs.map(Math.abs))], Rg, lamp: lamp.then(o => ({ light: tex(o.out, W, H), ground: tex(o.g, n, n) })), roofs, edges: q.edges.map(e => ({ type: e.type, a: e3(e.a), b: e3(e.b) })), facets: q.facets, w3 };
+  }
+
+  /* ---------- laser points ---------- */
+  const NP = 24000, pFrom = new Float32Array(NP * 3), pTo = new Float32Array(NP * 3), pC = new Float32Array(NP * 2), PG = new BufferGeometry(), aF = new BufferAttribute(pFrom, 3), aTo = new BufferAttribute(pTo, 3), aC = new BufferAttribute(pC, 2);
+  PG.setAttribute('position', aF); PG.setAttribute('aTo', aTo); PG.setAttribute('aC', aC); for (let i = 0; i < NP; i++) pC[i * 2 + 1] = Math.random();
+  const pts = new Points(PG, mPts); pts.frustumCulled = false; scene.add(pts);
+  function unpack(p, h) { // the scan as x,y,z and what each point hit
+    const out = { P: new Float32Array(NP * 3), c: new Float32Array(NP) }; let D = null, n = [0, 0, 0]; if (p?.xyz) { const s = atob(p.xyz), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); D = new Int16Array(b.buffer); n = p.n; } const N = D ? D.length / 3 : 0;
+    for (let i = 0; i < NP; i++) { if (i < N) { const v = h.w3(D[i * 3] / 10, D[i * 3 + 1] / 10, D[i * 3 + 2] / 10); out.P.set([v.x, v.y, v.z], i * 3); out.c[i] = i < n[0] ? 0 : i < n[0] + n[1] ? 1 : 2; } else { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * h.size; out.P.set([Math.cos(a) * r, -400, Math.sin(a) * r], i * 3); out.c[i] = 2; } } return out;
+  }
+  const freeze = () => { const m = U.uM.value; for (let i = 0; i < NP; i++) { const t0 = clamp(m * 1.7 - pC[i * 2 + 1] * .7), t = t0 * t0 * t0 * (t0 * (6 * t0 - 15) + 10); for (let k = 0; k < 3; k++) pFrom[i * 3 + k] += (pTo[i * 3 + k] - pFrom[i * 3 + k]) * t; } };
+  const morph = (P, c) => { freeze(); pTo.set(P); if (c) for (let i = 0; i < NP; i++) pC[i * 2] = c[i]; aF.needsUpdate = aTo.needsUpdate = aC.needsUpdate = true; U.uM.value = 0; };
+
+  /* ---------- camera: everything glides to where it should be ---------- */
+  const S = {}; const glide = (k, v, w = 3.2) => { const s = S[k] ||= { x: v, v: 0 }; s.to = v; s.w = w; }; [['yaw', -32], ['pitch', 11], ['dist', 300], ['ty', 10], ['ox', 0], ['oy', 0], ['focus', 0], ['plan', 0], ['line', 0]].forEach(([k, v]) => { S[k] = { x: v, v: 0, to: v, w: 3.2 }; });
+  let W = 1, Hh = 1, dpr = 1, house = null, mesh = null, land = null, lines = null, room = { x: 0, y: 0, w: 1, h: 1 }, mode = 'hero', busy = 0, spin = 0, run = 0, dragging = false, T0 = performance.now(), seq = 0, pick = null, lab = [];
+  function frame() { // how far back the camera must be for the house to fill its part of the screen
+    if (!house) return; const plan = mode === 'plan', p = (plan ? 89 : S.pitch.to) * RAD, rw = room.w, rh = room.h, r = Math.hypot(...house.half), ww = plan ? house.half[0] * 2 : r * 1.84, hh = plan ? house.half[1] * 2 : (house.top + 2) * Math.cos(p) + r * 1.6 * Math.sin(p), k = mode === 'wait' ? .7 : plan ? .86 : .88, ppf = Math.min(rw * k / ww, rh * k / hh), d = Hh / (2 * Math.tan(cam.fov * RAD / 2) * ppf);
+    glide('dist', d + (plan ? house.top : 0), 2.6); glide('ty', plan ? house.top * .6 : house.top * .46, 2.6); glide('ox', room.x + rw / 2 - W / 2, 3.4); glide('oy', room.y + rh / 2 - Hh / 2, 3.4);
+  }
+  const snap = () => { for (const k in S) { S[k].x = S[k].to; S[k].v = 0; } };
+
+  /* ---------- finishing: glow, tone, a little dither so black stays smooth ---------- */
+  const qs = new Scene(), qc = new OrthographicCamera(-1, 1, 1, -1, 0, 1), qm = new Mesh(new PlaneGeometry(2, 2)); qs.add(qm); qm.frustumCulled = false; const Q = (f, u) => new ShaderMaterial({ glslVersion: GLSL3, vertexShader: V_QUAD, fragmentShader: f, uniforms: u, depthTest: false, depthWrite: false, blending: NoBlending });
+  const mD = Q(F_DOWN, { t: { value: null }, p: { value: new Vector2() }, first: { value: 0 } }), mU = Q(F_UP, { t: { value: null }, b: { value: null }, p: { value: new Vector2() }, k: { value: 1 } }), mO = Q(F_OUT, { t: { value: null }, b: { value: null }, uC: { value: new Vector2(.5, .5) }, uAsp: { value: 1 }, uBack: { value: 1 } });
+  const rt = (o = {}) => new WebGLRenderTarget(4, 4, { type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false, ...o }), main = rt({ depthBuffer: true, samples: 4 }), down = Array.from({ length: 5 }, () => rt()), up = Array.from({ length: 4 }, () => rt());
+  const pass = (m, to) => { qm.material = m; R.setRenderTarget(to); R.render(qs, qc); };
+  function size() { W = host.clientWidth || 1; Hh = host.clientHeight || 1; R.setPixelRatio(dpr); R.setSize(W, Hh, false); const w = cv.width, h = cv.height; main.setSize(w, h); down.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); up.forEach((t, i) => t.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1))); U.uRes.value.set(w / 2, h / 2); U.uW.value = .55 * dpr; frame(); }
+
+  const v = new Vector3();
+  function draw(now) {
+    const yaw = (S.yaw.x + (mode === 'plan' ? 0 : spin) * (1 - S.plan.x)) * RAD, p = S.pitch.x * RAD, D = S.dist.x; cam.position.set(Math.sin(yaw) * Math.cos(p) * D, Math.max(S.ty.x + Math.sin(p) * D, 2.5), Math.cos(yaw) * Math.cos(p) * D); cam.up.set(0, 1, 0); cam.lookAt(0, S.ty.x, 0); cam.aspect = W / Hh; cam.near = Math.max(1, D - 260); cam.far = D + 700; cam.setViewOffset(W, Hh, -S.ox.x, -S.oy.x, W, Hh); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    U.uT.value = now / 1000; U.uPx.value = cv.height / Math.tan(cam.fov * RAD / 2) / 2 * 1.5; U.uFocus.value = S.focus.x; U.uPlan.value = S.plan.x; U.uLine.value = S.line.x; if (lines) lines.visible = S.line.x > .01 || S.focus.x > .01 && U.uPick.value >= 0;
+    R.setRenderTarget(main); R.clear(); R.render(scene, cam);
+    down.forEach((t, i) => { const s = i ? down[i - 1] : main; mD.uniforms.t.value = s.texture; mD.uniforms.p.value.set(1 / s.width, 1 / s.height); mD.uniforms.first.value = i ? 0 : 1; pass(mD, t); });
+    for (let i = 3; i >= 0; i--) { const s = i === 3 ? down[4] : up[i + 1]; mU.uniforms.t.value = s.texture; mU.uniforms.b.value = down[i].texture; mU.uniforms.p.value.set(1 / s.width, 1 / s.height); pass(mU, up[i]); }
+    mO.uniforms.t.value = main.texture; mO.uniforms.b.value = up[0].texture; mO.uniforms.uC.value.set(.5 + S.ox.x / W, .5 - S.oy.x / Hh); mO.uniforms.uAsp.value = W / Hh; pass(mO, null); place();
+  }
+  /* numbers that ride on the roof */
+  const px = c => { v.copy(c).project(cam); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * Hh]; };
+  function place() { const used = []; for (const l of lab) { const [x, y] = px(l.at), on = (l.show ? l.show() : true) && Math.abs(S.plan.x - (mode === 'plan' ? 1 : 0)) < .08 && !used.some(u => Math.abs(u[0] - x) < (u[2] + l.w) / 2 + 6 && Math.abs(u[1] - y) < 22); if (on) used.push([x, y, l.w]); l.el.style.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) translate(-50%,-50%)`; l.el.style.opacity = on ? 1 : 0; } }
+  function label() { tags.innerHTML = ''; lab = []; if (!house) return; const put = (at, t, blue) => { const el = document.createElement('span'); el.textContent = t; if (blue) el.className = 'on'; tags.append(el); lab.push({ at, el, w: el.offsetWidth }); }, mid = p => { const s = new Vector3(); let A = 0; for (let i = 1; i + 1 < p.length; i++) { const a = p[0], b = p[i], c = p[i + 1], n = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x); s.addScaledVector(a.clone().add(b).add(c).divideScalar(3), n); A += n; } return s.divideScalar(A || 1); };
+    if (pick?.edge) house.edges.filter(e => e.type === pick.edge).map(e => ({ e, l: e.a.distanceTo(e.b) })).filter(o => o.l >= 3).sort((a, b) => b.l - a.l).slice(0, mode === 'plan' ? 14 : 4).forEach(o => put(o.e.a.clone().add(o.e.b).multiplyScalar(.5), Math.round(o.l) + ' ft', 1));
+    else if (mode === 'plan') house.roofs.map((r, i) => ({ r, a: house.facets[i].area, i })).filter(o => o.a > 70 && (pick?.facet == null || pick.facet === o.i)).sort((a, b) => b.a - a.a).slice(0, 16).forEach(o => put(mid(o.r.pts), Math.round(o.a).toLocaleString('en-US') + ' sq ft', pick?.facet === o.i)); }
+
+  /* ---------- time ---------- */
+  const anims = new Map(), tween = (k, ms, f) => new Promise(ok => { if (calm) { f(1); ok(); wake(); return; } anims.set(k, { t: 0, ms, f, ok }); wake(); });
+  let last = 0, took = [], settled = 0;
+  function tick(now) {
+    run = 0; const raw = now - last; let dt = last ? Math.min(.05, raw / 1000) : 1 / 120; last = now;
+    for (const [k, a] of anims) { a.t = Math.min(1, a.t + dt * 1000 / a.ms); a.f(a.t); if (a.t >= 1) { anims.delete(k); a.ok(); } }
+    for (const k in S) { const s = S[k]; const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n; for (let i = 0; i < n; i++) { s.v += ((s.to - s.x) * s.w * s.w - 2 * s.w * s.v) * h; s.x += s.v * h; } }
+    if (!calm && !dragging && mode !== 'plan') { const t = (now - T0) / 1000; spin += ((mode === 'wait' ? t * 7 : Math.sin(t * .16) * 11) - spin) * Math.min(1, dt * 1.2); }
+    draw(now); host.dataset.ready = 1;
+    if (raw > 4 && raw < 400 && settled < 90) { took.push(raw); settled++; if (took.length === 30) { const m = took.sort((a, b) => a - b)[15]; took = []; if (m > 21 && dpr > 1) { dpr = Math.max(1, dpr - .5); settled = 0; size(); } else settled += 30; } } // a slow machine gets fewer dots once, early, and keeps them: moving and still always match
+    if (!document.hidden && !calm) run = requestAnimationFrame(tick); else last = 0;
+  }
+  function wake() { if (calm) snap(); if (!run) { last = 0; run = requestAnimationFrame(tick); } }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+
+  /* ---------- hands ---------- */
+  let sx = 0, sy = 0, vx = 0; cv.addEventListener('pointerdown', e => { if (mode !== 'hero' || e.button) return; dragging = true; sx = e.clientX; sy = e.clientY; vx = 0; S.yaw.to += 0; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); host.dispatchEvent(new Event('touched')); });
+  cv.addEventListener('pointermove', e => { if (!dragging) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = e.clientX; sy = e.clientY; vx = vx * .6 + dx * .4; glide('yaw', S.yaw.to - dx * .34, 14); if (e.pointerType === 'mouse') glide('pitch', clamp(S.pitch.to + dy * .2, 3, 62), 12); wake(); });
+  ['pointerup', 'pointercancel'].forEach(k => cv.addEventListener(k, () => { if (!dragging) return; dragging = false; glide('yaw', S.yaw.to - vx * 5, 4); cv.classList.remove('drag'); T0 = performance.now() - Math.asin(clamp(spin / 11, -1, 1)) / .16 * 1000; wake(); }));
+  new ResizeObserver(() => { size(); wake(); }).observe(host); dpr = Math.min(2, devicePixelRatio || 1); size();
+
+  const clear = () => { [mesh, land, lines].forEach(m => { if (m) { scene.remove(m); m.geometry.dispose(); } }); mesh = land = lines = null; };
+  const line = (from, to, ms) => { const a = S.yaw.x * RAD; U.uDir.value.set(Math.cos(a), -Math.sin(a)); return tween('sweep', ms, k => { U.uSweep.value = from + (to - from) * smooth(k); }); };
+  const api = {
+    /* the room the page leaves for the house, in pixels */
+    room(r) { room = r; frame(); wake(); },
+    color(list, now) { if (!now) { U.uB.value.forEach((c, i) => c.copy(U.uA.value[i])); } list.forEach((h, i) => U.uA.value[i].set(h)); if (now || !mesh) { wake(); return; } const r = house.size * .62, a = (S.yaw.x + spin) * RAD; U.uDir.value.set(Math.cos(a), -Math.sin(a)); tween('swatch', 1100, k => { U.uSwatch.value = k >= 1 ? 1e5 : -r + 2 * r * smooth(k); }); },
+    /* let go of the house: it comes apart into the points it is made of */
+    async wait() { const me = ++seq; mode = 'wait'; pick = null; U.uPick.value = -1; U.uFacet.value = -1; label(); glide('focus', 0); glide('plan', 0); glide('line', 0); glide('pitch', 24, 1.8); T0 = performance.now(); frame(); const s = U.uSize.value; U.uHouse.value = 0;
+      if (mesh) await line(s * 1.2, -s * 1.2, 900); if (me !== seq) return; clear(); U.uSweep.value = -1e4; const P = new Float32Array(NP * 3); for (let i = 0; i < NP; i++) { const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * s * .8; P.set([Math.cos(a) * r, 8 + Math.sin(r * .13 + a * 2) * 5 + (Math.random() - .5) * 5, Math.sin(a) * r], i * 3); } morph(P); tween('out', 1500, k => { U.uM.value = k * .999; U.uOut.value = k; }); },
+    /* a measured house arrives */
+    async show(spec, points, quick) { const me = ++seq, h = make(spec), u = unpack(points, h); if (anims.has('out')) { const a = anims.get('out'); anims.delete('out'); a.ok(); } if (!quick) clear(); house = h; U.uSize.value = h.size; U.uR.value = h.Rg; const lights = h.lamp.catch(() => null);
+      mode = quick ? 'hero' : 'wait'; U.uSweep.value = -1e4; morph(u.P, u.c); frame(); if (quick) { U.uM.value = 1; U.uOut.value = 0; frame(); snap(); } else { const o = U.uOut.value; await tween('in', 2100, k => { U.uM.value = k; U.uOut.value = o * (1 - k); }); } if (me !== seq) return false;
+      const b = await lights; if (me !== seq) return false; if (b) { U.tLight.value = b.light; U.tGround.value = b.ground; } clear(); mesh = new Mesh(h.G, mHouse); land = new Mesh(h.gp, mGround); lines = new Mesh(h.LG, mLines); [mesh, land, lines].forEach(m => { m.frustumCulled = false; scene.add(m); }); lines.renderOrder = 3; pts.renderOrder = 2;
+      mode = 'hero'; T0 = performance.now(); { const y = S.yaw.x + spin; S.yaw.x = ((y + 180) % 360 + 360) % 360 - 180; spin = 0; } glide('yaw', -32, 1.5); glide('pitch', 11, 1.5); glide('plan', 0); glide('line', 0); frame(); U.uHouse.value = 1; await line(-h.size * 1.15, h.size * 1.15, quick ? 2400 : 2000); if (me !== seq) return false; U.uSweep.value = 1e4; return true; },
+    view(m) { if (!house || mode === 'wait') return; mode = m; pick = null; U.uPick.value = U.uFacet.value = -1; if (m === 'plan') { const y = S.yaw.x + spin; S.yaw.x = y; spin = 0; glide('yaw', Math.round(y / 360) * 360, 2.8); glide('pitch', 89.5, 2.8); glide('plan', 1, 2.8); glide('line', 1, 2.8); } else { T0 = performance.now(); glide('pitch', 11, 2.6); glide('yaw', -32, 2.6); glide('plan', 0, 2.8); glide('line', 0, 5); } glide('focus', 0, 6); frame(); label(); wake(); },
+    /* light up one kind of edge, one slope, or the whole roof */
+    pick(o) { pick = o; const K = ['eave', 'rake', 'ridge', 'hip', 'valley', 'step']; if (o) { U.uPick.value = o.edge ? K.indexOf(o.edge) : -1; U.uFacet.value = o.facet != null ? o.facet : o.all ? -2 : -1; } glide('focus', o ? 1 : 0, 9); label(); wake(); },
+    get seen() { return NP; },
+  };
+  wake(); return api;
+};
