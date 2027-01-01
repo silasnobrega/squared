@@ -20,7 +20,8 @@ let [, a] = await see(); assert.equal(a.bookings.length, 1); assert.equal(a.book
 const before = n.list; let [, b] = await see('?after=' + a.cursor); assert.deepEqual([b.bookings.length, b.cursor, n.list], [0, a.cursor, before], 'nothing new costs no listing');
 await send({ ...good, name: '<img src=x onerror=alert(1)>\u202e', reason: 'hack', id: 'abcdefabcdef1', house: { how: 'measured', sq: 20, spec: { kind: 'gable', bad: '<script>', __proto__x: 1, real: { facets: [{ pts: [[1, 2, 3]] }] } } } });
 [, b] = await see('?after=' + a.cursor); const x = b.bookings.at(-1); assert.ok(!/[<>\u202e]/.test(JSON.stringify(x))); assert.equal(x.reason, ''); assert.equal(x.id, 'web_abcdefabcdef1'); assert.deepEqual(x.house.spec.real.facets[0].pts, [[1, 2, 3]]);
-for (let i = 0; i < 11; i++) await send({ ...good, name: 'P' + i });
+for (let i = 0; i < 11; i++) await send({ ...good, name: 'P' + i }, { 'x-real-ip': '10.0.0.' + i });
+for (let i = 0; i < 12; i++) assert.equal((await send(good, { 'x-real-ip': '10.0.1.1' }, { put: async () => { } }))[0], i < 10 ? 200 : 429);
 const seen = new Set(); let c = '', turns = 0; do { const [code, r] = await see(c && '?after=' + c); assert.equal(code, 200); r.bookings.forEach(k => seen.add(k.id)); c = r.cursor; if (!r.more) break; } while (++turns < 9); assert.equal(seen.size, 13); assert.equal((await see('?after=' + c))[1].bookings.length, 0);
 const T = 1798819200000, late = part([`${T}-a`, `${T + 50}-b`], `${T + 50}-b`, `${T}-a`); assert.ok(late.page.includes(`${T}-a`), 'one saved out of order is still handed over');
 box.set(`bookings/${Date.now() - 200 * 864e5}-web_old-aaaaaa.json`, '{}'); await see(); assert.ok(![...box.keys()].some(k => k.includes('web_old')), 'old ones are deleted');

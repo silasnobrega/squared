@@ -40,6 +40,8 @@ export function check(b) {
 }
 
 /* ---------- a homeowner books ---------- */
+const tries = new Map(); // at most 10 bookings in ten minutes from one visitor, so nobody can fill the store. Kept in memory, so it is a speed bump and not a wall
+function tooMany(who, t = Date.now()) { if (tries.size > 5000) tries.clear(); const L = (tries.get(who) || []).filter(x => t - x < 6e5); L.push(t); tries.set(who, L.slice(-11)); return L.length > 10; }
 export async function book(req, s = store) {
   const from = req.headers.get('origin'), host = req.headers.get('host');
   if (from && host && from.replace(/^https?:\/\//, '') !== host) return no('That did not come through. Please try again.', 403);
@@ -47,6 +49,7 @@ export async function book(req, s = store) {
   let b; try { b = JSON.parse(raw); } catch { return no('That did not come through. Please try again.'); }
   if (b?.website) return json({ ok: true }); // a box people can't see: only a robot fills it in
   const { ok, err } = check(b); if (err) return no(err);
+  if (tooMany(req.headers.get('x-real-ip') || 'unknown')) return no('That was a lot of tries. Please wait ten minutes and try again.', 429);
   const t = Date.now(), id = 'web_' + (/^[a-z0-9]{12,32}$/.test(b.id) ? b.id : randomBytes(10).toString('hex')), key = `${t}-${id}-${randomBytes(3).toString('hex')}`;
   try {
     await s.put(`${DIR}${key}.json`, JSON.stringify({ id, at: new Date(t).toISOString(), ...ok }), { access: 'private', contentType: 'application/json' });
