@@ -48,16 +48,17 @@ def find(I,addr):
     def read(t,f): 
         T=table(t[0],t[1][0],['number','street','postcode','geometry','postal_city','address_levels']); return [(norm(r['street'] or ''),wkb.loads(r['geometry']),{norm(r['postal_city'] or '')}|{norm(v.get('value') or '') for v in r['address_levels'] or []}) for r in T.filter(f(T)).to_pylist()]
     num=lambda T:pc.equal(pc.utf8_lower(T['number']),q['num'])
-    c=zips().get(q['zip'])
+    c=zips().get(q['zip']); read0=[]
     if c: # start with the map squares around the middle of the ZIP. Some counties leave the ZIP off, so a blank one counts when it is close by
         def read2(t):
             T=table(t[0],t[1][0],['number','street','postcode','geometry']); T=T.filter(num(T)); return [(norm(r['street'] or ''),wkb.loads(r['geometry']),(r['postcode'] or '')[:5]) for r in T.to_pylist()]
         L=near(I,'a',c[0],c[1],.06); L.sort(key=lambda t:(t[1][1]+t[1][3]-2*c[0])**2+(t[1][2]+t[1][4]-2*c[1])**2)
+        read0=[(g,f) for f,g in L[:60]]
         with ThreadPoolExecutor(12) as P: hits=[h for H in P.map(read2,L[:60]) for h in H if h[2]==q['zip'] or not h[2] and math.hypot(h[1].x-c[0],h[1].y-c[1])<.1]
         hits.sort(key=lambda h:(h[2]!=q['zip'],math.hypot(h[1].x-c[0],h[1].y-c[1]))); e=[h for h in best(q,hits) if set(h[0].split())&TYPES]
         if e: return (e[0][1].x,e[0][1].y),None
-    if q['zip']:
-        L=[(f,g) for f in I['a'] for g in f['rg'] if g[7]=='US' and g[5] and g[5][:5]<=q['zip']<=g[6][:5]+'~']; L.sort(key=lambda t:(t[1][3]-t[1][1])*(t[1][4]-t[1][2])); hits=[]
+    if q['zip']: # the rest of the ZIP: near its middle if that is known, otherwise everywhere its number could be
+        L=[(f,g) for f in I['a'] for g in f['rg'] if g[7]=='US' and g[5] and g[5][:5]<=q['zip']<=g[6][:5]+'~' and (not c or (g,f) not in read0 and g[1]-.3<=c[0]<=g[3]+.3 and g[2]-.3<=c[1]<=g[4]+.3)][:24 if c else None]; L.sort(key=lambda t:(t[1][3]-t[1][1])*(t[1][4]-t[1][2])); hits=[]
         with ThreadPoolExecutor(8) as P:
             for i in range(0,len(L),8):
                 for h in P.map(lambda t:read(t,lambda T:pc.and_(num(T),pc.starts_with(pc.fill_null(T['postcode'],''),q['zip']))),L[i:i+8]): hits+=h
@@ -67,10 +68,10 @@ def find(I,addr):
         if e: return (e[0][1].x,e[0][1].y),None
     C=towns(q)
     if not C: return None,'No such address was found. Check the number, street and ZIP.' if q['zip'] else 'Add the town and state to the address.'
-    R=.16; G={}
+    R=.16; G={}; most=40 if c else 160
     for c in C:
         for t in near(I,'a',c[1],c[2],.1): G[(t[0]['key'],t[1][0])]=t
-    G=sorted(G.values(),key=lambda t:min((t[1][1]+t[1][3]-2*c[1])**2+(t[1][2]+t[1][4]-2*c[2])**2 for c in C))[:160]
+    G=sorted(G.values(),key=lambda t:min((t[1][1]+t[1][3]-2*c[1])**2+(t[1][2]+t[1][4]-2*c[2])**2 for c in C))[:most]
     with ThreadPoolExecutor(12) as P: hits=[h for L in P.map(lambda t:read(t,num),G) for h in L]
     got=[]
     far=lambda h,x,y:math.hypot((h[1].x-x)*math.cos(math.radians(y)),h[1].y-y)

@@ -1,4 +1,42 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Instant roof quote</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:18px/1.5 system-ui,sans-serif;background:#f4f1ea;color:#1f2a2e}main{padding:24px;max-width:30em}h1{font-size:2.2rem;line-height:1.1;margin:0 0 .5em}</style></head>
-<body><main><h1>Instant roof quote</h1><p>Type your address, see your own house, get a price. Coming here shortly.</p></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fernhollow Roofing: see your roof, get your price</title>
+<meta name="description" content="Type your address, see your own house in 3D, and get a roof price with the measurements behind it.">
+<meta name="theme-color" content="#cfe2ec">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 20 16 6l14 14v6H2z' fill='%2318303a'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="start">
+<header><a href="./" id="home"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M1 15 16 1l15 14v8H1z"/></svg><span id="co"></span></a></header>
+<div id="stage" aria-label="3D house"></div>
+<p id="tip" hidden>Drag to turn your house</p>
+<main>
+  <section id="start">
+    <h1>See your roof. Get your price.</h1>
+    <p>We measure your house from a laser scan taken from the air. It takes about ten seconds.</p>
+    <form id="ask">
+      <label for="addr">Your address</label>
+      <div class="box"><input id="addr" name="address" placeholder="Number, street, town" autocomplete="off" enterkeyhint="go" maxlength="160" required><button>Get my price</button></div>
+    </form>
+    <p id="oops" role="alert" hidden></p>
+  </section>
+  <section id="work" aria-live="polite" hidden>
+    <h2 id="w-addr"></h2>
+    <ol><li id="w1">Finding your house on the map</li><li id="w2">Measuring your roof from the scan</li></ol>
+    <p id="slow" hidden>Still going. The first quote after a quiet spell takes longer.</p>
+  </section>
+  <section id="result" hidden></section>
+</main>
+<script src="vendor/three.js" defer></script>
+<script src="roof.js" defer></script>
+<script src="house3d.js" defer></script>
+<script src="prices.js" defer></script>
+<script src="quote.js" defer></script>
+<script src="places.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

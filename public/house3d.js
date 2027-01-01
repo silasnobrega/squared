@@ -4,12 +4,13 @@
    A line sweeps the roof the first time a claim opens and whenever its marks change. h.still(claim, canvas), h.keep(canvas), h.snap(w,h) */
 (function () {
   const RAD = Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const LABEL = { eave: 'Eaves', rake: 'Rakes', ridge: 'Ridge', hip: 'Hips', valley: 'Valleys', step: 'Wall flashing' }, AREA = ['slopes', 'measure', 'waste', 'steep', 'high', 'layer', 'deck'];
+  const LABEL = { eave: 'Eaves', rake: 'Rakes', ridge: 'Ridge', hip: 'Hips', valley: 'Valleys', step: 'Wall flashing' }, AREA = ['slopes', 'measure', 'waste', 'steep', 'high', 'layer', 'deck'], isArea = r => AREA.includes(r) || r.startsWith('slope:');
   const THEMES = {
+    day: { bg: '#cfe2ec', key: 3.1, rim: .5, sky: .8, env: .5, wall: '#efe9dc', trim: '#ffffff', roof: '#74767c', glow: 0, won: '#111111', expo: 1, grass: '#86a25f', leaf: '#6c8c50', bark: '#77634f', pave: '#d3d0c8', found: '#a8a49b', door: '#8c2f1f' },
     dark: { bg: '#000000', key: 2.7, rim: 1.7, sky: .26, env: .34, wall: '#b4b5b6', trim: '#e4e4e2', roof: '#74767c', glow: 1.25, won: '#ffffff', expo: 1, grass: '#36432c', leaf: '#4d5f3e', bark: '#4b423a', pave: '#4b4c50', found: '#5d5d60', door: '#1a1b1e' },
     light: { bg: '#f4f4f4', key: 2.7, rim: .8, sky: .95, env: .6, wall: '#fbfbfa', trim: '#ffffff', roof: '#5b5d61', glow: 0, won: '#111111', expo: 1, grass: '#f0f1ee', leaf: '#eceee9', bark: '#c4c3bf', pave: '#fafafa', found: '#cfcfcd', door: '#1d1f22' },
   };
-  const RED = '#ff3b1f';
+  const RED = '#ff5a14';
   function guess(m) { const s = Math.hypot(1, m.pitch / 12), A = Math.max(4, m.sq) * 100 / s, W = Math.sqrt(A / 1.7); return { kind: m.hip ? 'hip' : 'gable', L: W * 1.7, W, p: m.pitch || 6, stories: m.stories || 1, pipes: m.pipes, vents: Math.min(6, m.vents), layers: 1, wing: m.valley ? { cx: W * .85, w: W * .5, d: W * .18 } : null }; }
   function rng(s) { return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 
@@ -42,7 +43,7 @@
 
   window.House3D = function (host, opt = {}) {
     const T = window.THREE; if (!T) return null;
-    const P = THEMES[opt.theme || 'dark'], dark = opt.theme !== 'light';
+    const P = THEMES[opt.theme || 'day'], dark = opt.theme === 'dark';
     let R; try { R = new T.WebGLRenderer({ canvas: opt.canvas, antialias: true, alpha: false, powerPreference: 'high-performance', stencil: false }); } catch (e) { return null; }
     const cv = R.domElement; cv.style.cssText = 'display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab'; cv.setAttribute('role', 'img'); host.append(cv);
     const tags = document.createElement('div'); tags.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden'; host.append(tags);
@@ -54,15 +55,15 @@
     const rim = new T.DirectionalLight('#cfdcff', P.rim); scene.add(rim, rim.target); scene.add(new T.HemisphereLight('#ffffff', dark ? '#1a1a1c' : '#cfcfcf', P.sky));
     /* one shared patch: the scan line, the ground fading into the page, and trees that step aside for the camera */
     const rgb = x => { const n = parseInt(x.slice(1), 16); return new T.Vector3(n >> 16 & 255, n >> 8 & 255, n & 255).multiplyScalar(1 / 255); };
-    const U = { uScan: { value: 1e4 }, uDir: { value: new T.Vector2(1, 0) }, uLine: { value: 0 }, uInk: { value: dark ? new T.Vector3(1, 1, 1) : new T.Vector3(-.8, -.8, -.8) }, uBg: { value: rgb(P.bg) }, uR: { value: new T.Vector2(40, 90) } };
-    const HEAD = 'varying vec3 vWp;uniform float uScan,uLine,uSide,uVis;uniform vec2 uDir,uR;uniform vec3 uBg,uInk;\n', LINE = 'float sd=dot(vWp.xz,uDir)-uScan;';
+    const U = { uScan: { value: 1e4 }, uDir: { value: new T.Vector2(1, 0) }, uLine: { value: 0 }, uWas: { value: new T.Vector3(1, 1, 1) }, uInk: { value: dark ? new T.Vector3(1, 1, 1) : new T.Vector3(-.8, -.8, -.8) }, uBg: { value: rgb(P.bg) }, uR: { value: new T.Vector2(40, 90) } };
+    const HEAD = 'varying vec3 vWp;uniform float uScan,uLine,uSide,uVis;uniform vec2 uDir,uR;uniform vec3 uBg,uInk,uWas;\n', LINE = 'float sd=dot(vWp.xz,uDir)-uScan;';
     const END = { body: LINE + 'gl_FragColor.rgb+=uInk*uLine*(smoothstep(.55,0.,abs(sd))*.9+smoothstep(9.,0.,-sd)*step(sd,0.)*.13);', wall: 'gl_FragColor.rgb*=.62+.38*smoothstep(-.5,4.,vWp.y);' + LINE + 'gl_FragColor.rgb+=uInk*uLine*(smoothstep(.45,0.,abs(sd))*.7+smoothstep(9.,0.,-sd)*step(sd,0.)*.1);', mark: LINE + 'if(sd*uSide>0.)discard;', ground: LINE + 'gl_FragColor.rgb+=uInk*uLine*smoothstep(.5,0.,abs(sd))*.28;gl_FragColor.rgb=mix(gl_FragColor.rgb,uBg,smoothstep(uR.x,uR.y,length(vWp.xz)));',
       leaf: 'if(fract(52.98*fract(dot(floor(gl_FragCoord.xy),vec2(.0671,.00584))))>uVis)discard;gl_FragColor.rgb=mix(gl_FragColor.rgb,uBg,smoothstep(uR.x,uR.y*1.1,length(vWp.xz))*.8);' }; END.blade = END.ground;
-    const patch = (m, kind, more) => { m.onBeforeCompile = s => { Object.assign(s.uniforms, U, { uSide: { value: 1 }, uVis: { value: 1 } }, more); s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;'); s.fragmentShader = HEAD + s.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + END[kind]); if (kind === 'leaf' || kind === 'blade') s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection=1.;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;'); }; m.customProgramCacheKey = () => kind; return m; };
+    const patch = (m, kind, more) => { m.onBeforeCompile = s => { Object.assign(s.uniforms, U, { uSide: { value: 1 }, uVis: { value: 1 } }, more); s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;'); s.fragmentShader = HEAD + s.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + END[kind === 'roof' ? 'body' : kind]); if (kind === 'roof') s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\nif(dot(vWp.xz,uDir)>uScan)diffuseColor.rgb*=uWas;'); if (kind === 'leaf' || kind === 'blade') s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection=1.;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;'); }; m.customProgramCacheKey = () => kind; return m; };
     const std = (o, kind = 'body', more) => patch(new T.MeshStandardMaterial({ shadowSide: T.DoubleSide, ...o }), kind, more), flat = (o, side) => patch(new T.MeshBasicMaterial({ toneMapped: false, ...o }), 'mark', { uSide: { value: side } });
-    const mat = { roof: std({ map: M.shingle, bumpMap: M.bump, bumpScale: 5, roughness: .94, color: P.roof }), cap: std({ color: dark ? '#2b2c2f' : '#3e4043', roughness: .95 }), wall: std({ map: M.siding, color: P.wall, roughness: .82 }, 'wall'), trim: std({ color: P.trim, roughness: .5 }), dark: std({ color: '#2a2c30', roughness: .45, metalness: .3 }), door: std({ color: P.door, roughness: .32 }), metal: std({ color: '#c6c9cd', roughness: .35, metalness: .75 }), brick: std({ color: '#6b4539', roughness: .95 }), found: std({ color: P.found, roughness: .95 }),
+    const mat = { roof: std({ map: M.shingle, bumpMap: M.bump, bumpScale: 5, roughness: .94, color: P.roof }, 'roof'), cap: std({ color: dark ? '#2b2c2f' : '#3e4043', roughness: .95 }), wall: std({ map: M.siding, color: P.wall, roughness: .82 }, 'wall'), trim: std({ color: P.trim, roughness: .5 }), dark: std({ color: '#2a2c30', roughness: .45, metalness: .3 }), door: std({ color: P.door, roughness: .32 }), metal: std({ color: '#c6c9cd', roughness: .35, metalness: .75 }), brick: std({ color: '#6b4539', roughness: .95 }), found: std({ color: P.found, roughness: .95 }),
       glass: std({ color: dark ? '#0a0704' : '#28303a', roughness: .08, emissive: dark ? '#ffffff' : '#000000', emissiveMap: M.win, emissiveIntensity: P.glow }), lamp: std({ color: '#fff', emissive: '#ffd9a0', emissiveIntensity: dark ? 3 : 0 }),
-      grass: std({ map: dark ? M.grass : null, color: dark ? P.grass : '#dcdeda', roughness: 1 }, 'ground'), blade: std({ color: P.grass, roughness: 1, side: T.DoubleSide, vertexColors: true, envMapIntensity: .6 }, 'blade'), pave: std({ color: P.pave, roughness: .9 }, 'ground'), pool: patch(new T.MeshBasicMaterial({ color: '#ff9a45', map: M.fade, blending: T.AdditiveBlending, transparent: true, opacity: .2, depthWrite: false }), 'body') };
+      grass: std({ map: dark ? M.grass : null, color: P.grass, roughness: 1 }, 'ground'), blade: std({ color: P.grass, roughness: 1, side: T.DoubleSide, vertexColors: true, envMapIntensity: .6 }, 'blade'), pave: std({ color: P.pave, roughness: .9 }, 'ground'), pool: patch(new T.MeshBasicMaterial({ color: '#ff9a45', map: M.fade, blending: T.AdditiveBlending, transparent: true, opacity: .2, depthWrite: false }), 'body') };
     const tones = side => ({ red: flat({ color: RED }, side), halo: flat({ color: RED, transparent: true, opacity: dark ? .2 : .13, depthWrite: false }, side), area: std({ map: M.shingle, bumpMap: M.bump, bumpScale: 5, roughness: .8, color: dark ? '#d42a12' : '#e23a20', emissive: '#ff2a08', emissiveIntensity: .05, emissiveMap: M.shingle }, 'mark', { uSide: { value: side } }), won: flat({ color: P.won }, side), wonArea: flat({ color: P.won, transparent: true, opacity: .16, depthWrite: false, side: T.DoubleSide }, side), chalk: flat({ color: dark ? '#ffffff' : '#ffffff' }, side) });
     const TN = tones(1), TO = tones(-1); // what is true now, and what it replaces ahead of the line
     const bark = std({ color: P.bark, roughness: 1 }), porch = dark ? [0, 1].map(() => { const l = new T.PointLight('#ffb066', 0, 26, 1.7); scene.add(l); return l; }) : [];
@@ -208,7 +209,7 @@
         const tone = f.st === 'ok' ? 'won' : 'red';
         (f.rule === 'vent' && f.m.rvent ? ['ridge'] : Engine.EDGES[f.rule] || []).forEach(t => { if (out.edges[t] !== 'red') out.edges[t] = tone; });
         if (['pipe', 'vent', 'dish', 'chimney'].includes(f.rule)) out.pts[f.rule] = tone;
-        if (AREA.includes(f.rule) && (focus || f.rule === 'slopes')) { (f.rule === 'slopes' ? f.slopes.map(s => s.id) : g.facets.filter(x => f.rule !== 'high' || x.group !== 'garage').map(x => x.id)).forEach(i => out.areas.add(i)); out.tone = tone; }
+        if (isArea(f.rule) && (focus || f.rule === 'slopes')) { (f.ids ? f.ids : f.rule === 'slopes' ? f.slopes.map(s => s.id) : g.facets.filter(x => f.rule !== 'high' || x.group !== 'garage').map(x => x.id)).forEach(i => out.areas.add(i)); out.tone = tone; }
       }); return out;
     }
     const mid = p => p.reduce((a, q) => a.map((v, i) => v + q[i] / p.length), [0, 0, 0]);
@@ -228,11 +229,11 @@
         for (let i = 0; i < sl.hits; i++) { const o = mesh(new T.TorusGeometry(.42, .085 * k, 5, 16), TT.chalk, 0); o.position.copy(at2((hr() - .5) * R0 * 1.7, (hr() - .5) * R0 * 1.7)); o.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), N); marks.add(o); } }); }
       if (marks.children.length) marks = bake(marks);
       scene.add(marks); look = [0, 0, 0]; zoom = 1;
-      if (focus && all.length) { const q = of(mid(all)), one = AREA.includes(focus) ? 0 : .55; look = [q.x * one, (q.y - tall() * .42) * one, q.z * one]; zoom = AREA.includes(focus) ? 1 : (red.pts[focus] && !red.edges.ridge ? .62 : .84) + (w < h * 1.1 ? .12 : 0); }
+      if (focus && all.length) { const q = of(mid(all)), one = isArea(focus) ? 0 : .25; look = [q.x * one, (q.y - tall() * .42) * one, q.z * one]; zoom = isArea(focus) ? 1 : (red.pts[focus] && !red.edges.ridge ? .62 : .96) + (w < h * 1.1 ? .12 : 0); }
       tags.innerHTML = '';
       if (focus && c.finds) { const f = c.finds.find(x => x.rule === focus), m = f && f.m; if (m) { const tag = (q, t) => { const d = document.createElement('div'); d.textContent = t; d.style.cssText = `position:absolute;left:0;top:0;font-size:13px;font-weight:500;line-height:26px;padding:0 10px;border-radius:13px;white-space:nowrap;background:${dark ? '#fff' : '#111'};color:${dark ? '#000' : '#fff'}`; tags.append(d); spots.push({ q: of(q), d }); };
         for (const t in best) spots.length < 3 && tag(mid([best[t].a, best[t].b]), c.custom ? LABEL[t] : `${LABEL[t]}, ${m[t]} ft`);
-        if (!spots.length && AREA.includes(focus)) { const x = g.facets.filter(y => red.areas.has(y.id)).sort((a, b) => b.area - a.area)[0]; if (x) tag(mid(x.pts), focus === 'slopes' ? `${f.slopes.length} slopes, ${f.slopes[0].hits} or more hits` : focus === 'steep' ? `${m.pitch}/12 pitch` : focus === 'high' ? 'Two stories' : focus === 'layer' ? `${m.layers} layers` : focus === 'waste' ? `${c.waste}% waste` : focus === 'deck' ? `${f.need.deck / 32} sheets` : `${Engine.n0(m.sq)} squares`); }
+        if (!spots.length && isArea(focus)) { const x = g.facets.filter(y => red.areas.has(y.id)).sort((a, b) => b.area - a.area)[0]; if (x) tag(mid(x.pts), f.label ? f.label : focus === 'slopes' ? `${f.slopes.length} slopes, ${f.slopes[0].hits} or more hits` : focus === 'steep' ? `${m.pitch}/12 pitch` : focus === 'high' ? 'Two stories' : focus === 'layer' ? `${m.layers} layers` : focus === 'waste' ? `${c.waste}% waste` : focus === 'deck' ? `${f.need.deck / 32} sheets` : `${Engine.n0(m.sq)} squares`); }
         else if (!spots.length && focus === 'pipe') tag(g.pipes[0].at, `${g.pipes.length} pipes`); else if (!spots.length && focus === 'vent' && g.vents[0]) tag(g.vents[0].at, `${g.vents.length} vents`); } }
       if (focus === 'slopes' && spots[0]) { const f = c.finds.find(x => x.rule === 'slopes'); spots[0].d.textContent = `${f.slopes.length} ${f.slopes.length === 1 ? 'slope' : 'slopes'} unpaid`; }
     }
@@ -293,6 +294,8 @@
       else if (focus !== was) fly(focus ? best() : yaw); else if (moved) scan(typeof spin === 'number' ? spin : 900);
     };
     V.focus = r => { focus = r; if (g) { mark(); fly(r ? best() : yaw); } };
+    /* a new shingle color rolls across the roof behind the line */
+    V.tint = hue => { const was = mat.roof.color.clone(); mat.roof.color.set(hue); const now = mat.roof.color; if (!g || was.equals(now)) { soon(); return; } U.uWas.value.set(was.r / now.r, was.g / now.g, was.b / now.b); scan(1100); };
     V.nudge = d => fly(yaw + d, 600); V.drift = () => opt.drift && !runs.fly && !turned && drift();
     V.warm = claim => { if (!claim || !claim.spec || slow || !g) return; const G = Engine.geom(claim); if (bodies.has(G)) return; const k = [g, C, size0, body, trees, lamps]; frame(G); build(); scene.remove(body); [g, C, size0, body, trees, lamps] = k; place(); };
     V.native = on => { cv.style.touchAction = on ? 'auto' : 'pan-y'; opt.native = on; };
