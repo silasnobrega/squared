@@ -18,6 +18,8 @@ def answer(q):
             return dict(err='That address is outside the United States.')
         r = measure.house(q['house'][:160], (x, y))
         r.pop('scan', None)
+        if q.get('points') == '0':  # most of the answer is the scan points, and only the quote page draws them
+            r.pop('points', None)
         return r
     raise ValueError('nothing asked')
 
