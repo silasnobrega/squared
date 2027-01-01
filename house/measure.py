@@ -2,7 +2,7 @@
 import json,sys,os,time,math
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-import geo,lidar,fit,solve,emit,ov,idx
+import geo,lidar,tiles,fit,solve,emit,ov,idx
 from shapely.geometry import Point
 HERE=os.path.dirname(os.path.abspath(__file__))+'/'; TMP='/tmp/house-index.json'
 def target(p,B):
@@ -14,6 +14,7 @@ def target(p,B):
         if g.area>350 and d<130: L.append((d-min(g.area,2500)*.012,d,g))
     if not L: return None,False
     L.sort(key=lambda t:t[0]); _,d,g=L[0]; return g,d<=3 or not any(e<d*1.35+12 and h.area>.5*g.area for _,e,h in L[1:])
+def reach(g): return max(map(abs,g.bounds)) # how far from the address point its building goes, in feet
 def street(p,R,addr):
     q=geo.parse(addr); L=[(fit.local(r['line'],*p),r) for r in R if r['cls'] not in('footway','path','steps','cycleway','service','track','motorway')]; L=[(g.distance(Point(0,0)),g,r) for g,r in L]
     m=[t for t in L if q and t[2]['name'] and (q['street']+' ').startswith(t[2]['name']+' ') and t[0]<400]; L=m or L
@@ -50,6 +51,7 @@ def shape(addr,p,B,R,name,A,more=None):
             F2,t2=roof(old[1],g)
             if t2['pass']: F,test,name,A=F2,t2,*old
     if F and test['pass'] and not sane(F): test['pass']=False
+    if A is not None and reach(g)>min(-A[:,0].min(),A[:,0].max(),-A[:,1].min(),A[:,1].max())+1: test['pass']=False; why='scan' # part of the house is outside what was read
     if not clear: test['pass']=False; why='which'
     good=test['pass']
     spec=emit.build(F,g,street(p,R,addr),dict(rough=not F,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(tri(f['pts']) for f in spec['real']['facets'])
@@ -85,11 +87,22 @@ def house(addr,p):
         return (n,A) if len(A)>3000 else None
     P=ThreadPoolExecutor(5)
     try:
-        b,r=P.submit(geo.buildings,I,*p),P.submit(geo.roads,I,*p); S=[P.submit(scan,n) for n in names[:2]]; k=0; first=None
+        b,r=P.submit(geo.buildings,I,*p),P.submit(geo.roads,I,*p); S=[P.submit(scan,n) for n in names[:2]]; k=0; first=None; busy=False
         while k<len(names) and not first: # newest scan that really has the house in it
             if k>=len(S): S.append(P.submit(scan,names[k]))
             first=S[k].result(); k+=1
         if k<len(names) and k>=len(S): S.append(P.submit(scan,names[k]))
+        g,_=target(p,b.result()); far=reach(g) if g is not None else 0 # some address points sit well away from their house
+        if first and far>160:
+            try: first=(first[0],lidar.points(first[0],*p,far/3.28+4))
+            except Exception: pass
+        if not first and g is None: return dict(err='No building is mapped at that address.')
+        if not first: # nothing from the fast service: the USGS may still have it as whole files
+            for n in tiles.areas(*p):
+                try: A=tiles.points(n,*p,min(58,max(32,far/3.28+4)))
+                except Exception as e: print('tiles',n,repr(e),file=sys.stderr); busy=True; continue
+                if len(A)>3000: first=(n,A); break
+        if not first and busy: return dict(err='The laser scan for this area comes from a slow public server that is busy right now. Please try again in a minute.')
         def more(): # the next one confirms it, if it is here by the time the roof is done
             try: return S[k].result(timeout=2.5) if k<len(S) else None
             except Exception: return None
