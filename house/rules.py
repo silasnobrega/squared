@@ -1,22 +1,25 @@
 """How roofs are really built, as one number the fit has to keep low. The scan sets sizes, heights and pitches; these rules decide between shapes that fit it almost equally well.
 A gable is the same on both sides. Parts that nearly line up do line up. A wing runs into the roof it meets until it is buried. Two roofs meet in a valley, or one stands clearly above the other: a one foot ledge in the middle of a roof is a mistake."""
 import numpy as np, math
-from shapely import contains_xy
+import fast
 Q=1.3 # feet between looks
 class Rules:
     def __init__(s,poly,each):
         b=poly.bounds; x,y=np.arange(b[0]-5,b[2]+5,Q),np.arange(b[1]-5,b[3]+5,Q); gx,gy=np.meshgrid(x,y); s.shape=gx.shape; s.x,s.y=gx.ravel(),gy.ravel(); s.each=each; s.f={}; s.seen={}
+    def turned(s,a):
+        if a not in s.f: c,t=math.cos(a),math.sin(a); s.f[a]=(s.x*c+s.y*t,s.y*c-s.x*t) if a else (s.x,s.y)
+        return s.f[a]
     def row(s,b):
         "A block's surface carried on past its edges, and where the block really is."
         k=(b.a,*b.r,*b.P)
         if k in s.seen: return s.seen[k]
-        if b.a not in s.f: c,t=math.cos(b.a),math.sin(b.a); s.f[b.a]=(s.x*c+s.y*t,s.y*c-s.x*t) if b.a else (s.x,s.y)
-        u=s.f[b.a]; z=np.min([k2*u[ax]+h for ax,k2,h in b.P],axis=0); r=b.r; i=(u[0]>=r[0])&(u[0]<=r[2])&(u[1]>=r[1])&(u[1]<=r[3])
+        u=s.turned(b.a); z=np.min([k2*u[ax]+h for ax,k2,h in b.P],axis=0); r=b.r; i=(u[0]>=r[0])&(u[0]<=r[2])&(u[1]>=r[1])&(u[1]<=r[3])
         if len(s.seen)>4000: s.seen.clear()
         s.seen[k]=z,i; return z,i
     def joints(s,L):
         "Feet of ledge, each counted by how unlikely its height is; feet of any joint; and slots left open between two parts."
         if len(L)<2: return 0.,0.,0.
+        if fast.C: return fast.joints(s.shape,[s.turned(b.a) for b in L],L)
         R=[s.row(b) for b in L]; Z=np.array([r[0] for r in R]); I=np.array([r[1] for r in R]); T=np.where(I,Z,-99.); own=T.argmax(0); on=I.any(0); n=np.arange(len(on)); W=s.shape[1]; bad=joint=0.
         ok=n%W<W-1
         for a,d in((n[ok],1),(n[:-W],W)):
@@ -26,8 +29,10 @@ class Rules:
         G=on.reshape(s.shape); slot=0
         for A in(G,G.T): gap=~A[2:-2]; slot+=(gap&(A[1:-3]|A[:-4])&(A[3:-1]|A[4:])).sum()
         return float(bad),float(joint),float(slot)
-    def cost(s,L,room=1e9):
-        v=sum(odd(b) for b in L)+misses(L)
+    def pairs(s,L): return sum(odd(b) for b in L)+misses(L)
+    def cost(s,L,room=1e9): return s.whole(s.pairs(L),L,room)
+    def cost1(s,c,rest,known,room): "cost of c with the rest, when pairs(rest) is known."; return s.whole(known+odd(c)+sum(miss(c,o) for o in rest),[*rest,c],room)
+    def whole(s,v,L,room):
         if s.each*v>=room: return s.each*v # already worse than what we have
         bad,joint,slot=s.joints(L); return s.each*(v+.07*Q*bad+.006*Q*joint+.06*Q*Q*slot)
 def pair(b): return len(b.P)>1 and b.P[0][0]==b.P[1][0] and b.P[0][1]*b.P[1][1]<0
@@ -41,20 +46,17 @@ def odd(b):
     for p in b.P[2:]: v+=.15*min(1,max(0,abs(abs(p[1])-s)-.004)/.04)
     return v
 def near(d,lo,hi): d=abs(d); return 0. if d<lo or d>hi else 1.
-def misses(L):
-    "Edges, ridges, eaves and pitches that almost match."
-    v=0.; F=[(ridge(b),eaves(b)) if pair(b) else None for b in L]
-    for i,a in enumerate(L):
-        for j in range(i):
-            b=L[j]
-            if a.a!=b.a: continue
-            for p in(0,1):
-                for q in(p,p+2):
-                    for w in(p,p+2): v+=.07*near(a.r[q]-b.r[w],.02,1.6)
-            f,g=F[i],F[j]
-            if f and g:
-                v+=.08*near(f[0][2]-g[0][2],.02,.9)+.08*near(min(f[1])-min(g[1]),.02,1.)+.08*near(abs(a.P[0][1])-abs(b.P[0][1]),.003,.07)
-                if f[0][0]==g[0][0]: v+=.12*near(f[0][1]-g[0][1],.02,1.8)
+def misses(L): return sum(miss(a,b) for i,a in enumerate(L) for b in L[:i])
+def miss(a,b):
+    "Edges, ridges, eaves and pitches of two blocks that almost match."
+    if a.a!=b.a: return 0.
+    v=0.
+    for p in(0,1):
+        for q in(a.r[p],a.r[p+2]):
+            for w in(b.r[p],b.r[p+2]): v+=.07*(.02<=abs(q-w)<=1.6)
+    if pair(a) and pair(b):
+        f,g=ridge(a),ridge(b); v+=.08*near(f[2]-g[2],.02,.9)+.08*near(min(eaves(a))-min(eaves(b)),.02,1.)+.08*near(abs(a.P[0][1])-abs(b.P[0][1]),.003,.07)
+        if f[0]==g[0]: v+=.12*near(f[1]-g[1],.02,1.8)
     return v
 def even(b,w=None):
     "The same gable with both sides alike: ridge in the middle, one pitch. Keep the walls, or keep the ridge and move one wall."

@@ -3,9 +3,10 @@ every roof point off the surface, every piece of ground under it, and every foot
 import numpy as np, math, shapely
 from shapely import contains_xy
 from shapely.affinity import translate
+from shapely.ops import unary_union
 from fit import Block,comps
-import rules
-WORK=40000,20000,13000 # how many tries the free fit, the first strict fit and each looser one may take: a count and not a clock, so that a busy machine gives the same roof
+import rules,fast
+WORK=12000,8000,5000 # how many tries the free fit, the first strict fit and each looser one may take: a count and not a clock, so that a busy machine gives the same roof
 OVER=1.2 # most eaves hang about this far past the wall
 def shift(poly,x,y,w,gx,gy,far=10):
     "Map outlines are traced from photos that can sit several feet off the scan. Slide this one to where the roof points are."
@@ -47,14 +48,23 @@ class Scene:
         s.left-=1; n,m=s.n,s.m; e=(s.z[:n]-t[:n])**2; up=s.w*1.05*e/(e+.2); h=t[n:m]; low=(h>s.z[n:m]+2.5)&(h>0); g=t[m:]>-50; return float(up.sum()+s.lw*low.sum()+s.unc+(s.cov*g).sum())
     def costs(s,C,R):
         "cost of R with each block of C added. All of C has the same axes."
-        u,v=s.turned(C[0].a); n,m=s.n,s.m; w=max(len(b.P) for b in C); K=np.full((w,3,len(C)),0.); K[:,2]=1e9
+        u,v=s.turned(C[0].a)
+        if fast.C: s.left-=len(C); return fast.costs(s,u,v,R,C)
+        n,m=s.n,s.m; w=max(len(b.P) for b in C); K=np.full((w,3,len(C)),0.); K[:,2]=1e9
         for i,b in enumerate(C):
             for j,(ax,k,h) in enumerate(b.P): K[j,ax,i]=k; K[j,2,i]=h
         z=None
         for kx,ky,h in K: q=kx[:,None]*u+ky[:,None]*v+h[:,None]; z=q if z is None else np.minimum(z,q,out=z)
         r=np.array([b.r for b in C]).T[:,:,None]; z[~((u>=r[0])&(u<=r[2])&(v>=r[1])&(v<=r[3]))]=-99; np.maximum(z,R,out=z); s.left-=len(C)
         e=s.z[:n]-z[:,:n]; e*=e; e/=e+.2; h=z[:,n:m]; return 1.05*(e@s.w)+s.lw*((h>s.z[n:m]+2.5)&(h>0)).sum(1)+s.unc+(z[:,m:]>-50)@s.cov
+    def each_cost(s,C,R):
+        "costs, for blocks in any axes."
+        out=np.empty(len(C)); A=np.array([b.a for b in C])
+        for a in np.unique(A):
+            for k in np.array_split(np.where(A==a)[0],1+(A==a).sum()//60): out[k]=s.costs([C[i] for i in k],R)
+        return out
     def law(s,L,room=1e9): return s.strict*s.rule.cost(L,room/s.strict) if s.strict else 0.
+    def law1(s,c,rest,known,room): return s.strict*s.rule.cost1(c,rest,known,room/s.strict) if s.strict else 0.
     def tax(s,L): return sum(s.each*(1+.22*max(0,len(b.P)-2)) for b in L)+sum(2*s.each for b in L if min(b.r[2]-b.r[0],b.r[3]-b.r[1])<4.6)
 def rest(M,i): return np.delete(M,i,0).max(0) if len(M)>1 else np.full(M.shape[1],-99.)
 def middle(e,k):
@@ -174,11 +184,12 @@ def polish(S,L,rounds=6):
         if S.left<0: break
         for i in range(len(L)):
             R=rest(M,i); others=S.tax(L[:i]+L[i+1:])
+            others_odd=S.rule.pairs(L[:i]+L[i+1:]) if S.strict else 0.; near_by=L[:i]+L[i+1:]
             def go(c):
                 nonlocal now
                 z=S.row(c); v=S.cost(np.maximum(R,z))+S.tax([c])+others
                 if v>=now-.02: return
-                v+=S.law(L[:i]+[c]+L[i+1:],now-v)
+                v+=S.law1(c,near_by,others_odd,now-v)
                 if v<now-.02: now=v; L[i]=c; M[i]=z; return True
             go(refit(S,L[i],R,M[i]))
             for _ in range(2):
@@ -186,7 +197,7 @@ def polish(S,L,rounds=6):
                 C=list(moves(L[i],fine)); V=S.costs(C,R)+[S.tax([c]) for c in C]+others
                 for k in V.argsort(kind='stable'): # best first, so the slower roof rules are asked about few of them
                     if V[k]>=now-.02: break
-                    v=V[k]+S.law(L[:i]+[C[k]]+L[i+1:],now-V[k])
+                    v=V[k]+S.law1(C[k],near_by,others_odd,now-V[k])
                     if v<now-.02: now=v; L[i]=C[k]; M[i]=S.row(C[k]); hit=True
                 if not hit: break
             go(refit(S,L[i],R,M[i]))
@@ -201,11 +212,11 @@ def polish(S,L,rounds=6):
     return L,now
 def grow(S,L,pool,g0,turns,most=10):
     "Keep adding whichever block lowers the cost most."
-    L=[b.copy() for b in L]; rows=[S.row(b) for b in pool]; now=1e18
+    L=[b.copy() for b in L]; now=1e18
     if L: L,now=polish(S,L,2)
     while len(L)<most and S.left>0:
         t=np.array([S.row(b) for b in L]).max(0) if L else np.full(len(S.x),-99.); now=S.cost(t)+S.tax(L)
-        full=np.array([S.row(b) for b in L]) if L else None; C=[(S.cost(np.maximum(t,z))+S.tax([b]),n,[*L,b]) for n,(b,z) in enumerate(zip(pool,rows))]; tl=S.tax(L); C=[(v+tl,n,T) for v,n,T in C]
+        full=np.array([S.row(b) for b in L]) if L else None; C=[(v+S.tax([b]),n,[*L,b]) for n,(b,v) in enumerate(zip(pool,S.each_cost(pool,t)))]; tl=S.tax(L); C=[(v+tl,n,T) for v,n,T in C]
         for a in turns:
             for r,who in leftover(S,t,a,g0):
                 new=fits(S,a,r)+fits(S,a,r,only=who); who_z=np.median(S.z[who]-t[who])
@@ -222,8 +233,8 @@ def grow(S,L,pool,g0,turns,most=10):
                                 if ax==side%2: continue
                                 g=S.turned(a)[ax][who]; P=list(b.P); P[j]=(ax,k,float(np.median(S.z[who]-k*g))); w=list(b.r); w[side]=q[side]; w[(side+2)%4]=q[(side+2)%4]; more.append(Roof(a,w,P))
                                 if np.ptp(g)>5: k2,h2=np.polyfit(g,S.z[who],1); more.append(Roof(a,w,[(ax,float(k2),float(h2)) if n==j else p for n,p in enumerate(b.P)])) if k2*k>0 else 0
-                            C+=[(S.cost(np.maximum(z,S.row(e)))+S.tax([e])+to,1e6+len(C),[*others,e]) for e in more]
-                C+=[(S.cost(np.maximum(t,S.row(e)))+S.tax([e])+tl,1e6+len(C),[*L,e]) for e in new]
+                            C+=[(v+S.tax([e])+to,1e6+len(C),[*others,e]) for e,v in zip(more,S.each_cost(more,z))]
+                C+=[(v+S.tax([e])+tl,1e6+len(C),[*L,e]) for e,v in zip(new,S.each_cost(new,t))]
         if not C: break
         C.sort(key=lambda c:c[:2]); ok=False; seen=[]
         for v,_,T0 in C[:60]:
@@ -292,6 +303,7 @@ def eaves(F,keep):
     groups={}
     for t in sides: groups.setdefault(root(t),[]).append(t)
     near=[(other(b,x,y),other(b,lx,ly),b.own(x,y),b.own(lx,ly)) for b in L]
+    done=[]
     for G in groups.values():
         cost=np.zeros(len(S)); seen=0.
         for i,side in G:
@@ -306,12 +318,32 @@ def eaves(F,keep):
             p,q=np.sort(p[abs(p)<5]),np.sort(q[abs(q)<5]); seen+=len(p)+share*len(q); cost+=len(p)-np.searchsorted(p,S,'right')+share*np.searchsorted(q,S)
         if seen<5: continue
         cost=cost+.1*abs(S); best=S[cost<=cost.min()+.25]; s=float(best[abs(best-np.median(best)).argmin()])
-        if cost[abs(S).argmin()]-cost.min()<1 or any(L[i].r[q%2+2]-L[i].r[q%2]+2*min(0,s)<4 for i,q in G): continue
+        if cost[abs(S).argmin()]-cost.min()<1: s=0.
+        if any(L[i].r[q%2+2]-L[i].r[q%2]+2*min(0,s)<4 for i,q in G): continue
         for i,side in G: L[i].r[side]+=(-1 if side<2 else 1)*s
+        done.append(G)
+    F['spot']=w=spot(F)
+    x,y,z=F['x'],F['y'],F['z']; k=~F['once']; x,y,z=x[k],y[k],z[k]; new=[]
+    for G in done: # then each line by its own split pulses, as far as it has enough of them
+        D=[]
+        for i,side in G:
+            b=L[i]; ax=side%2; d=-1 if side<2 else 1; u=b.own(x,y); e=(u[ax]-b.r[side])*d; k=(u[1-ax]>b.r[1-ax]+1.5)&(u[1-ax]<b.r[3-ax]-1.5)&(abs(e)<2.5)&(abs(b.z(x,y)-z)<.6)&(other(b,x,y)<z-.7); D.append(e[k])
+        D=np.concatenate(D); c=-w
+        for _ in range(4): D2=D[abs(D-c)<1.3]; c=(np.median(D2)*len(D2)-12*w)/(len(D2)+12) if len(D2) else -w
+        new.append(float(np.clip(c,-1.2,.6)))
+    for G,c in zip(done,new):
+        for i,side in G:
+            b=L[i]; ax=side%2
+            if b.r[ax+2]-b.r[ax]>5: b.r[side]+=(-1 if side<2 else 1)*c
+def spot(F):
+    """How far past the true edge the roof seems to go, in feet. The laser's spot is a foot or more wide, so it still finds the roof when its middle is already over the yard. Pulses that hit the roof and then the ground are the ones split by the edge, so the true edge runs through the middle of them."""
+    U=unary_union([b.poly() for b in F['blocks']]); x,y,z=F['x'],F['y'],F['z']; k=~F['once']&contains_xy(U.buffer(3),x,y)&~contains_xy(U.buffer(-3),x,y); x,y,z=x[k],y[k],z[k]; t=np.full(len(x),-99.)
+    for b in F['blocks']: m=b.inside(x,y,3.); t[m]=np.maximum(t[m],b.z(x,y)[m])
+    k=abs(z-t)<.6; d=shapely.distance(shapely.points(x[k],y[k]),U.boundary); d=np.where(contains_xy(U,x[k],y[k]),d,-d); n=len(d)
+    return float(np.clip((np.median(d)*n+.55*25)/(n+25) if n else .55,0.,.9)) # few split pulses say little, so the usual size counts as 25 of them
 def check(F,held):
     """Is this the roof that is really there? The points in `held` never took part in the fit, so the roof has to predict them.
     hit: share of held points within .8 ft. patch: the biggest area, in square feet, where the scan plainly shows something else. cover, over: outline missed and overrun."""
-    from shapely.ops import unary_union
     from fit import top,comps
     x,y,z=F['x'],F['y'],F['z']; out=F['outline']; U=unary_union([b.poly() for b in F['blocks']]); inn=contains_xy(out.buffer(-1),x,y); t,_=top(F['blocks'],x,y); e=z-t; rim=~contains_xy(U.buffer(-3.2),x,y); good=(F['flat']|F['once']&(e<1.5))&~(rim&(e<-1.5)); k=inn&good; # under the eaves the laser also catches the wall, which says nothing against the roof
     h=k&held
@@ -327,7 +359,6 @@ def check(F,held):
 def again(F,A):
     """A second flight over the same house, which the fit never saw. Gives the share of its roof points within a foot of this roof, or None when it can't say: too few points, or the house wasn't there yet."""
     from fit import top
-    from shapely.ops import unary_union
     from scipy.spatial import cKDTree
     A=A[(A[:,3]!=7)&(A[:,3]!=18)]; x,y=F['rot'](A[:,0],A[:,1]); z=A[:,2]-F['base']; U=unary_union([b.poly() for b in F['blocks']]); g=(A[:,3]==2)&contains_xy(U.buffer(25),x,y)&~contains_xy(U.buffer(3),x,y); k=(A[:,3]!=2)&(A[:,5]<=1.5)&contains_xy(U.buffer(-3),x,y)
     if k.sum()<60 or g.sum()<20: return None
