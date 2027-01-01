@@ -18,28 +18,98 @@ def rough(F,poly):
         if m.sum()>20: z=F['z'][m]; e=float(np.clip(np.percentile(z,8)-1,8.5,24)); s=float(np.clip((np.percentile(z,97)-e)/(min(W,H)/2),.25,.9))
     x0,x1,y0,y1=c.x-W/2-1,c.x+W/2+1,c.y-H/2-1,c.y+H/2+1
     return [Block([(s,0,e-s*x0),(-s,0,e+s*x1),(0,s,e-s*y0),(0,-s,e+s*y1)],[x0,y0,x1,y1])]
+def thin(g): return g.area<4 or g.buffer(-.3).is_empty
 def facets(bl):
-    out=[]
-    for i,b in enumerate(bl):
-        for j,p in enumerate(b.P):
-            d=b.poly()
-            for q in b.P:
-                if q is not p: d=d.intersection(half(p,q))
-            for k,o in enumerate(bl):
-                if k==i or d.is_empty: continue
-                h=o.poly()
-                for q in o.P: h=h.intersection(half(p+np.array([0,0,.02 if k>i else -.02]),q))
-                if h.area>.3: d=d.difference(h)
-            d=d.buffer(-.25,join_style=2).buffer(.25,join_style=2)
-            for g in polys(d):
-                if g.area<5: continue
-                todo=[g]
-                while todo: # no holes: cut through them
-                    g=todo.pop()
-                    if g.interiors:
-                        c=g.interiors[0].centroid; B=g.bounds; todo+=polys(g.intersection(box(B[0]-1,B[1]-1,c.x,B[3]+1)))+polys(g.intersection(box(c.x,B[1]-1,B[2]+1,B[3]+1)))
-                    elif g.area>=5: out.append(dict(b=i,p=p,g=Polygon(g.exterior).simplify(.12)))
+    """Cut the roof into its flat faces. Every line where two slopes cross or a roof ends is drawn first and the pieces between the lines are kept, so neighbors share the same edge and nothing falls between them."""
+    import shapely
+    from shapely.ops import polygonize
+    lines=[]; R=[b.poly() for b in bl]; S=[(i,j,p) for i,b in enumerate(bl) for j,p in enumerate(b.P)]
+    for g in R: lines.append(g.exterior)
+    for n,(i,_,p) in enumerate(S):
+        for k,_,q in S[:n]:
+            d=p-q; m=math.hypot(d[0],d[1])
+            if m<1e-4: continue
+            X=R[i] if i==k else R[i].intersection(R[k])
+            if X.is_empty or X.area<.01: continue
+            x,y=-d[2]*d[0]/m/m,-d[2]*d[1]/m/m; c=LineString([(x-d[1]/m*900,y+d[0]/m*900),(x+d[1]/m*900,y-d[0]/m*900)]).intersection(X)
+            if c.length>.05: lines.append(c)
+    P=[g for g in polygonize(shapely.unary_union(np.array(lines,object),grid_size=.01)) if g.area>1e-3]
+    def owner(g): # whichever surface is on top there
+        c=g.representative_point(); best=None
+        for i,b in enumerate(bl):
+            if b.inside(c.x,c.y,1e-6):
+                h=[p[0]*c.x+p[1]*c.y+p[2] for p in b.P]; j=int(np.argmin(h))
+                if best is None or h[j]>best[0]+1e-6: best=(h[j],i,j)
+        return best and best[1:]
+    G={}
+    for g in P:
+        o=owner(g)
+        if o: G.setdefault(o,[]).append(g)
+    L=[[o,q] for o,gs in G.items() for q in polys(unary_union(gs))]
+    for _ in range(200): # a sliver goes to the face it shares most of its edge with
+        small=[t for t in L if thin(t[1])]
+        if not small or len(L)<2: break
+        t=min(small,key=lambda t:t[1].area); u=[u for u in L if u is not t]; l,n=max((t[1].boundary.intersection(v[1].boundary).length,n) for n,v in enumerate(u)); L=u
+        if l>.2:
+            m=unary_union([u[n][1],t[1]])
+            if m.geom_type=='Polygon': u[n][1]=m
+            else: u[n][1]=max(polys(m),key=lambda q:q.area)
+    out=[]; inner=[box(*(inset(b.r))) if not b.a else rotated(b) for b in bl]
+    for (i,j),g in L:
+        p=bl[i].P[j]; under=[]; cell=R[i]
+        for q in bl[i].P:
+            if q is not p: cell=cell.intersection(half(p,q))
+        for k,o in enumerate(bl): # where a higher roof hangs over this one, this one carries on underneath to its wall
+            if k==i: continue
+            e=R[k].difference(inner[k]).intersection(cell)
+            for q in o.P:
+                if e.is_empty: break
+                e=e.intersection(half(p+np.array([0,0,.4]),q))
+            under+=[v for v in polys(e) if v.area>.05 and v.boundary.intersection(g.buffer(.02)).length>.3]
+        full=g
+        if under:
+            m=unary_union([g,*[v.buffer(.015,join_style=2) for v in under]]); m=max(polys(m),key=lambda q:q.area); full=m if m.area>=g.area else g
+        todo=[(g.simplify(.015),full.simplify(.03))]
+        while todo: # no holes: cut through them
+            g,full=todo.pop(); h=g.interiors or full.interiors
+            if h:
+                c=Polygon(h[0]).centroid; B=full.bounds
+                for w in(box(B[0]-1,B[1]-1,c.x,B[3]+1),box(c.x,B[1]-1,B[2]+1,B[3]+1)):
+                    F2=polys(full.intersection(w))
+                    for q in polys(g.intersection(w)):
+                        f=[v for v in F2 if v.intersection(q).area>.5*q.area]
+                        if q.area>.3: todo.append((q,f[0] if f else q))
+            else: out.append(dict(b=i,p=p,g=g,full=full))
     return out
+def inset(r):
+    "Walls stand in from the roof's edge."
+    a,b=min(IN,(r[2]-r[0])/4),min(IN,(r[3]-r[1])/4); return [r[0]+a,r[1]+b,r[2]-a,r[3]-b]
+def rotated(b): return Block(b.P,inset(b.r),b.a).poly()
+def leaks(q):
+    """Look at the finished house from all round and count the sight lines that reach the inside of a wall or the underside of a ceiling. A closed house has none."""
+    T=[(np.array(f['pts'])+[0,0,q['wall']],None,1) for f in q['facets']]+[(np.array([[x,y,z+.49*(w['k']=='wall' and z>1.11)] for x,y,z in w['pts']],float),np.array(w['n'],float),0) for w in q['walls']]; P=np.vstack([t[0] for t in T]); c=(P.min(0)+P.max(0))/2; R=np.linalg.norm(P.max(0)-P.min(0))/2; rng=np.random.default_rng(2); O=[];D=[]
+    for el in(12,32,58):
+        for az in range(15,375,30):
+            a,e=math.radians(az),math.radians(el); d=-np.array([math.cos(e)*math.cos(a),math.cos(e)*math.sin(a),math.sin(e)]); u=np.array([-math.sin(a),math.cos(a),0]); v=np.cross(d,u); k=rng.uniform(-R,R,(70,2)); O.append(c-d*R*4+k[:,:1]*u+k[:,1:]*v); D.append(np.tile(d,(70,1)))
+    O,D=np.vstack(O),np.vstack(D); best=np.full(len(O),1e9); bad=np.zeros(len(O),bool); walls=[np.array(w['pts'])[:,:2] for w in q['walls']]
+    for p,n,roof in T:
+        m=np.zeros(3)
+        for i in range(len(p)): m+=np.cross(p[i]-p[0],p[(i+1)%len(p)]-p[0])
+        l=np.linalg.norm(m)
+        if l<1e-6: continue
+        m/=l
+        if roof: m=m if m[2]>0 else -m
+        elif m@n<0: m=-m
+        dn=D@m; t=np.where(abs(dn)>1e-9,((p[0]-O)@m)/np.where(abs(dn)>1e-9,dn,1),1e9); X=O+D*t[:,None]; ax=[i for i in range(3) if i!=abs(m).argmax()]; x,y=X[:,ax[0]],X[:,ax[1]]; inn=np.zeros(len(O),bool); A=p[:,ax]
+        for a,b in zip(A,np.roll(A,-1,0)):
+            if a[1]!=b[1]: inn^=((a[1]>y)!=(b[1]>y))&(x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])
+        k=inn&(t<best-1e-3); best[k]=t[k]; w=dn>1e-6
+        if roof: w&=~hung(X,q)
+        bad[k]=w[k]
+    hit=(best<1e8)&((O+D*np.minimum(best,1e6)[:,None])[:,2]>.5); q['_bad']=[(O[i]+D[i]*best[i],D[i]) for i in np.where(bad&hit)[0]] if '_in' in q else None; return float(bad[hit].mean()) if hit.any() else 1.
+def hung(X,q):
+    "Out past the walls, where seeing the underside of an eave is right."
+    w=q.get('_in'); return ~np.any([b.inside(X[:,0],X[:,1],-.05) for b in w],axis=0) if w else np.zeros(len(X),bool)
 def build(F,poly,road,info):
     bl=F['blocks'] if F and not info['rough'] else rough(F,poly); th=F['th'] if F else 0; rot=F['rot'] if F else (lambda x,y,t=0:(x,y)); gz=F['ground'] if F else (lambda u,v:np.zeros(np.size(u)))
     U=unary_union([b.poly() for b in bl]); c=U.centroid; k=0
@@ -61,7 +131,7 @@ def build(F,poly,road,info):
     z=lambda p,x,y:p[0]*x+p[1]*y+p[2]; side={(0,1):'front',(0,-1):'back',(1,0):'left',(-1,0):'right'}; out=[]; names={}
     for n,f in enumerate(fs):
         p=f['p']; s=math.hypot(p[0],p[1]); pd=p if not bl[f['b']].a or s<.05 else ((p[0],0) if abs(p[0])>abs(p[1]) else (0,p[1])); d=side.get((int(np.sign(pd[0])) if abs(pd[0])>.03 else 0,int(np.sign(pd[1])) if abs(pd[1])>.03 else 0),'flat'); b=bl[f['b']]; f['id']='s%d'%n; who='House' if b is main else 'Roof %d'%(f['b']+1)
-        out.append(dict(id=f['id'],name=f'{who}, {d}',pts=[[r2(x),r2(y),r2(z(p,x,y)-wall)] for x,y in f['g'].exterior.coords[:-1]],group='main' if b is main else 'b%d'%f['b'],pitch=r1(s*12)))
+        out.append(dict(id=f['id'],name=f'{who}, {d}',pts=[[r2(x),r2(y),r2(z(p,x,y)-wall)] for x,y in f['full'].exterior.coords[:-1]],group='main' if b is main else 'b%d'%f['b'],pitch=r1(s*12)))
     edges=[]
     for n,f in enumerate(fs):
         C=list(f['g'].exterior.coords); ccw=f['g'].exterior.is_ccw
@@ -97,16 +167,16 @@ def build(F,poly,road,info):
                 i=j
     # walls: each block's four sides, tucked in under its roof; doors and windows are guesses
     walls=[];boards=[];open_=[];paved=[];bushes=[]; nx=27; GX,GY,ST=-104+L/2,-104+W/2,8; gx,gy=np.meshgrid(GX+np.arange(nx)*ST,GY+np.arange(nx)*ST); gg=gnd(gx,gy).ravel(); gg=np.clip(gg,-25,40)
-    FL=1.1; rects=[[b.r[0]+IN,b.r[1]+IN,b.r[2]-IN,b.r[3]-IN] for b in bl]; garage=[]
+    FL=1.1; rects=[inset(b.r) for b in bl]; garage=[]
     for i,b in enumerate(bl):
         w,d=b.r[2]-b.r[0],b.r[3]-b.r[1]
         if b is not main and low(b)<13 and w>=12 and d>=17 and w*d<1100 and abs(b.poly().bounds[1]-main.r[1])<26 and not garage and b.poly().bounds[1]<W*.5: garage.append(i)
     doors=0
     for i,b in enumerate(bl):
         q=rects[i]
-        if q[2]-q[0]<3 or q[3]-q[1]<3: continue
+        if q[2]-q[0]<1 or q[3]-q[1]<1: continue
         for n,a,e in (((0,-1),(q[0],q[1]),(q[2],q[1])),((0,1),(q[0],q[3]),(q[2],q[3])),((-1,0),(q[0],q[1]),(q[0],q[3])),((1,0),(q[2],q[1]),(q[2],q[3]))):
-            a,e=b.at(*a),b.at(*e); f0=n; n=(round(n[0]*math.cos(b.a)-n[1]*math.sin(b.a),4),round(n[1]*math.cos(b.a)+n[0]*math.sin(b.a),4)) if b.a else n; face=f0==(0,-1); l=math.hypot(e[0]-a[0],e[1]-a[1]); at=lambda t:(a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l); H=lambda t:float(b.z(*at(t)))-.5; cuts=[0,l]
+            a,e=b.at(*a),b.at(*e); f0=n; n=(round(n[0]*math.cos(b.a)-n[1]*math.sin(b.a),4),round(n[1]*math.cos(b.a)+n[0]*math.sin(b.a),4)) if b.a else n; face=f0==(0,-1); l=math.hypot(e[0]-a[0],e[1]-a[1]); at=lambda t:(a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l); H=lambda t:max(FL+.02,float(b.z(*at(t)))-.5); cuts=[0,l]
             for p in b.P:
                 for o in b.P:
                     A=p-o; u0=A[0]*a[0]+A[1]*a[1]+A[2]; u1=A[0]*e[0]+A[1]*e[1]+A[2]
@@ -155,6 +225,7 @@ def build(F,poly,road,info):
     doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
     size=math.hypot(L,W)*1.04
     spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))
+    spec['leaks']=round(leaks(dict(spec['real'],_in=[Block(b.P,inset(b.r),b.a) for b in bl])),4)
     spec['scan']=scan(info.get('A'),rot,th,F,k,x0,y0,g0,U,size,L,W)
     return spec
 def scan(A,rot,th,F,k,x0,y0,g0,U,size,L,W):

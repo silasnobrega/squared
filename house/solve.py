@@ -1,9 +1,10 @@
 """Second pass over a fitted roof. One number, the cost, says how badly a set of blocks disagrees with the scan and the outline:
 every roof point off the surface, every piece of ground under it, and every foot of outline missed or overrun. Blocks are added, dropped, moved and re-pitched until the cost stops falling."""
-import numpy as np, math, time
+import numpy as np, math, time, shapely
 from shapely import contains_xy
 from shapely.affinity import translate
-from fit import Block
+from fit import Block,comps
+import rules
 OVER=1.2 # most eaves hang about this far past the wall
 def shift(poly,x,y,w,gx,gy,far=10):
     "Map outlines are traced from photos that can sit several feet off the scan. Slide this one to where the roof points are."
@@ -33,7 +34,7 @@ class Scene:
         """x y z w: roof points and how much each is worth. lx ly lz: ground and low things, which a roof can't cover."""
         s.n=len(x); b=poly.bounds; q=1.5; gx,gy=np.meshgrid(np.arange(b[0]-9,b[2]+9,q),np.arange(b[1]-9,b[3]+9,q)); gx,gy=gx.ravel(),gy.ravel(); far=~contains_xy(poly.buffer(2.2),gx,gy); inn=contains_xy(poly.buffer(-.8),gx,gy); k=far|inn; gx,gy,far=gx[k],gy[k],far[k]
         s.x=np.r_[x,lx,gx]; s.y=np.r_[y,ly,gy]; s.z=np.r_[z,lz,np.zeros(len(gx))]; c=q*q*dens; s.w=w; s.m=s.n+len(lx); s.lw=.8
-        s.cov=np.where(far,.45*c,0); s.unc=np.where(far,0,.3*c).sum(); s.cov-=np.where(far,0,.3*c); s.each=max(5,24*dens**.5,30*dens); s.poly=poly; s.dens=dens; s.least=least; s.f={}; s.end=time.time()+5
+        s.cov=np.where(far,.45*c,0); s.unc=np.where(far,0,.3*c).sum(); s.cov-=np.where(far,0,.3*c); s.each=max(5,24*dens**.5,30*dens); s.poly=poly; s.dens=dens; s.least=least; s.f={}; s.end=time.time()+3; s.rule=rules.Rules(poly,s.each); s.strict=0.
     def turned(s,a):
         if a not in s.f: c,t=math.cos(a),math.sin(a); s.f[a]=(s.x*c+s.y*t,s.y*c-s.x*t) if a else (s.x,s.y)
         return s.f[a]
@@ -43,8 +44,12 @@ class Scene:
         z[~((u[0]>=r[0])&(u[0]<=r[2])&(u[1]>=r[1])&(u[1]<=r[3]))]=-99; return z
     def cost(s,t):
         n,m=s.n,s.m; e=(s.z[:n]-t[:n])**2; up=s.w*1.05*e/(e+.2); h=t[n:m]; low=(h>s.z[n:m]+2.5)&(h>0); g=t[m:]>-50; return float(up.sum()+s.lw*low.sum()+s.unc+(s.cov*g).sum())
+    def law(s,L,room=1e9): return s.strict*s.rule.cost(L,room/s.strict) if s.strict else 0.
     def tax(s,L): return sum(s.each*(1+.22*max(0,len(b.P)-2)) for b in L)+sum(2*s.each for b in L if min(b.r[2]-b.r[0],b.r[3]-b.r[1])<4.6)
 def rest(M,i): return np.delete(M,i,0).max(0) if len(M)>1 else np.full(M.shape[1],-99.)
+def middle(e,k):
+    "Median of e along its last axis, looking only where k is true."
+    v=np.sort(np.where(k,e,np.inf),-1); n=np.maximum(k.sum(-1),1); return (np.take_along_axis(v,((n-1)//2)[...,None],-1)+np.take_along_axis(v,(n//2)[...,None],-1))[...,0]/2
 def fits(S,a,r,hips=True,only=None):
     "The best gable each way, hip, lean-to and flat roof over one rectangle."
     u=S.turned(a); n=S.n; k=(u[0][:n]>r[0])&(u[0][:n]<r[2])&(u[1][:n]>r[1])&(u[1][:n]<r[3])&(S.w>.5); out=[]
@@ -58,7 +63,7 @@ def fits(S,a,r,hips=True,only=None):
         mid=(lo+hi)/2+np.linspace(-.18,.18,7)*w; D=-sl[None,:,None]*abs(v-mid[:,None,None]); h=np.median(z-D,-1); E=rate(z-D-h[...,None])
         for _ in range(2):
             i=np.unravel_index(E.argmin(),E.shape); 
-            s0,m0=sl[i[1]] if E.shape[1]==len(sl) else sl2[i[1]],mid[i[0]]; h0=h[i]; sl2=s0+np.linspace(-.05,.05,5); mid=m0+np.linspace(-.03,.03,5)*w; D=-sl2[None,:,None]*abs(v-mid[:,None,None]); e=z-D; near=abs(e-h0)<1.5; h=np.where(near.sum(-1)>3,np.nanmedian(np.where(near|(near.sum(-1,keepdims=True)<4),e,np.nan),-1),h0); E=rate(e-h[...,None])
+            s0,m0=sl[i[1]] if E.shape[1]==len(sl) else sl2[i[1]],mid[i[0]]; h0=h[i]; sl2=s0+np.linspace(-.05,.05,5); mid=m0+np.linspace(-.03,.03,5)*w; D=-sl2[None,:,None]*abs(v-mid[:,None,None]); e=z-D; near=abs(e-h0)<1.5; h=np.where(near.sum(-1)>3,middle(e,near),h0); E=rate(e-h[...,None])
         i=np.unravel_index(E.argmin(),E.shape); s0,m0,h0=sl2[i[1]],mid[i[0]],h[i]; P=[(ax,s0,h0-s0*m0),(ax,-s0,h0+s0*m0)]; out.append(Roof(a,r,P))
         if hips:
             o=1-ax; e0=h0-s0*w/2; A=(o,s0,e0-s0*r[o]); B=(o,-s0,e0+s0*r[o+2]); out+=[Roof(a,r,P+[A,B]),Roof(a,r,P+[A]),Roof(a,r,P+[B])]
@@ -153,7 +158,7 @@ def refit(S,b,t,z):
             if s*s1>0: c.P[0]=(c.P[0][0],s,float(D[0][1].mean()-s*D[0][0].mean())); c.P[1]=(c.P[1][0],-s,float(D[1][1].mean()+s*D[1][0].mean()))
     return c
 def polish(S,L,rounds=6):
-    M=np.array([S.row(b) for b in L]); now=S.cost(M.max(0))+S.tax(L)
+    M=np.array([S.row(b) for b in L]); now=S.cost(M.max(0))+S.tax(L)+S.law(L)
     for n in range(rounds):
         was=now; fine=n>0
         if time.time()>S.end: break
@@ -162,6 +167,8 @@ def polish(S,L,rounds=6):
             def go(c):
                 nonlocal now
                 z=S.row(c); v=S.cost(np.maximum(R,z))+S.tax([c])+others
+                if v>=now-.02: return
+                v+=S.law(L[:i]+[c]+L[i+1:],now-v)
                 if v<now-.02: now=v; L[i]=c; M[i]=z; return True
             go(refit(S,L[i],R,M[i]))
             for _ in range(2):
@@ -169,9 +176,11 @@ def polish(S,L,rounds=6):
                 for c in list(moves(L[i],fine)): hit=go(c) or hit
                 if not hit: break
             go(refit(S,L[i],R,M[i]))
+            for f in(rules.even,rules.lineup,rules.buried) if S.strict else():
+                for c in list(f(L[i],L)): go(c)
         i=0
         while len(L)>1 and i<len(L): # anything the roof does as well without
-            v=S.cost(rest(M,i))+S.tax(L[:i]+L[i+1:])
+            v=S.cost(rest(M,i))+S.tax(L[:i]+L[i+1:])+S.law(L[:i]+L[i+1:])
             if v<now: now=v; L.pop(i); M=np.delete(M,i,0)
             else: i+=1
         if was-now<max(.3,.002*was) and fine: break
@@ -241,27 +250,93 @@ def tidy(S,L):
                 T=L[:i]+[c]+L[i+1:]; w=S.cost(np.array([S.row(q) for q in T]).max(0))
                 if w<now+.3*S.each: L=T; b=c; now=w; break
     return L
+def lift(F):
+    "A slope carried on so far that it dives toward the ground stops at eave height. This only ever happens where another roof hides it."
+    for b in F['blocks']:
+        for side in range(4):
+            ax=side%2; d=-1 if side<2 else 1
+            while b.r[ax+2]-b.r[ax]>5:
+                m=np.linspace(b.r[1-ax]+.5,b.r[3-ax]-.5,7); e=np.full(7,b.r[side]); z=b.z(*b.at(*((e,m) if ax==0 else (m,e))))
+                if np.median(z)>6.5 or max(float(b.z(*b.at(*((e-d*1.,m) if ax==0 else (m,e-d*1.)))).max()),0)<=float(z.max())+.05: break
+                b.r[side]-=d*.5
+def eaves(F,keep):
+    """Put every open edge where the scan changes from roof to ground: the line that leaves the fewest roof points outside and takes the fewest ground points in. Edges in one line, and the two eaves of one gable, move together."""
+    from fit import top
+    L=F['blocks']; x,y,z=F['x'][keep],F['y'][keep],F['z'][keep]; n=contains_xy(F['outline'].buffer(3),x,y); x,y,z=x[n],y[n],z[n]; lx,ly,lz,_=F['low']; share=float(keep.mean()); S=np.arange(-3,4.01,.1)
+    def other(b,x,y): rest=[o for o in L if o is not b]; return top(rest,x,y)[0] if rest else np.full(len(x),-99.)
+    sides=[(i,s) for i in range(len(L)) for s in range(4)]; boss={t:t for t in sides}
+    def root(t):
+        while boss[t]!=t: t=boss[t]
+        return t
+    for a in sides:
+        for b in sides:
+            A,B=L[a[0]],L[b[0]]
+            if a<b and A.a==B.a and a[1]==b[1] and abs(A.r[a[1]]-B.r[b[1]])<.05: boss[root(b)]=root(a)
+    for i,b in enumerate(L):
+        q=of(b)
+        if rules.pair(q) and abs(rules.eaves(q)[0]-rules.eaves(q)[1])<.06: ax=q.P[0][0]; boss[root((i,ax+2))]=root((i,ax))
+    groups={}
+    for t in sides: groups.setdefault(root(t),[]).append(t)
+    near=[(other(b,x,y),other(b,lx,ly),b.own(x,y),b.own(lx,ly)) for b in L]
+    for G in groups.values():
+        cost=np.zeros(len(S)); seen=0.
+        for i,side in G:
+            b=L[i]; t,tl,u,v=near[i]; ax=side%2; d=-1 if side<2 else 1; e=b.r[side]; lo,hi=b.r[1-ax]+.3,b.r[3-ax]-.3
+            m=np.arange(lo,hi+.01,1.) if hi>lo else np.array([]) # leave alone the stretch where this edge runs into another block
+            if not len(m): continue
+            w=b.at(*((np.full(len(m),e+d*.6),m) if ax==0 else (m,np.full(len(m),e+d*.6)))); free=other(b,*w)<-50
+            if free.mean()<.4: 
+                continue
+            fr=lambda o: free[np.clip(((o-lo)).astype(int),0,len(m)-1)]
+            k=(u[1-ax]>lo)&(u[1-ax]<hi)&(abs(b.z(x,y)-z)<.6)&(t<z-.7); p=((u[ax]-e)*d)[k&fr(u[1-ax])]; k=(v[1-ax]>lo)&(v[1-ax]<hi)&(lz<b.z(lx,ly)-3)&(tl<-50); q=((v[ax]-e)*d)[k&fr(v[1-ax])]
+            p,q=np.sort(p[abs(p)<5]),np.sort(q[abs(q)<5]); seen+=len(p)+share*len(q); cost+=len(p)-np.searchsorted(p,S,'right')+share*np.searchsorted(q,S)
+        if seen<5: continue
+        cost=cost+.1*abs(S); best=S[cost<=cost.min()+.25]; s=float(best[abs(best-np.median(best)).argmin()])
+        if cost[abs(S).argmin()]-cost.min()<1 or any(L[i].r[q%2+2]-L[i].r[q%2]+2*min(0,s)<4 for i,q in G): continue
+        for i,side in G: L[i].r[side]+=(-1 if side<2 else 1)*s
 def check(F,held):
     """Is this the roof that is really there? The points in `held` never took part in the fit, so the roof has to predict them.
     hit: share of held points within .8 ft. patch: the biggest area, in square feet, where the scan plainly shows something else. cover, over: outline missed and overrun."""
     from shapely.ops import unary_union
     from fit import top,comps
-    x,y,z=F['x'],F['y'],F['z']; out=F['outline']; U=unary_union([b.poly() for b in F['blocks']]); inn=contains_xy(out.buffer(-1),x,y); t,_=top(F['blocks'],x,y); e=z-t; good=F['flat']|F['once']&(e<1.5); k=inn&good; h=k&held
+    x,y,z=F['x'],F['y'],F['z']; out=F['outline']; U=unary_union([b.poly() for b in F['blocks']]); inn=contains_xy(out.buffer(-1),x,y); t,_=top(F['blocks'],x,y); e=z-t; rim=~contains_xy(U.buffer(-3.2),x,y); good=(F['flat']|F['once']&(e<1.5))&~(rim&(e<-1.5)); k=inn&good; # under the eaves the laser also catches the wall, which says nothing against the roof
+    h=k&held
     hit=float((abs(e[h])<.8).mean()) if h.sum()>5 else 0.; typ=float(np.median(abs(e[h]))) if h.any() else 9.; patch=0.
     for m in(e>1,e<-1):
         i=np.where(inn&good&m&(t>-50))[0]
         if len(i)>3: C=comps(np.c_[x[i],y[i]],F['g0']*.8); patch=max(patch,np.bincount(C).max()/max(F['dens'],.02))
     A=out.area; i=np.where(inn)[0]; q=5.; cell=lambda u,v:np.floor(u/q)*1000+np.floor(v/q); gx,gy=np.meshgrid(np.arange(*out.bounds[::2],2.5),np.arange(*out.bounds[1::2],2.5)); gg=contains_xy(out.buffer(-1),gx.ravel(),gy.ravel()); hid=float((~np.isin(cell(gx.ravel()[gg],gy.ravel()[gg]),cell(x[k],y[k]))).mean()) if gg.any() else 1.
-    q=dict(hit=round(hit,2),typ=round(typ,2),patch=round(patch),cover=round(float(U.buffer(.5).intersection(out).area/A),2),over=round(float(U.difference(out.buffer(2)).area/A),2),n=int(h.sum()),hid=round(hid,2))
-    q['pass']=bool(q['n']>=12 and hit>=.85 and patch<=max(70,.045*A) and q['cover']>=.86 and q['over']<=.1 and hid<=.28); return q
+    lx,ly,lz,gr=F['low']; beyond=U.difference(out.buffer(2)); near=contains_xy(beyond,x,y)&(abs(e)<.8); loose=beyond.difference(unary_union(shapely.buffer(shapely.points(x[near],y[near]),3/max(.4,min(1.,F['dens']**.5)))) if near.any() else beyond.buffer(-1e3)).area/A
+    d=max(.02,(k&~rim).sum()/max(50,U.buffer(-3.2).area)); off=held&~contains_xy(U,x,y)&contains_xy(out.buffer(1),x,y)&F['flat']&(z>6); off=float(off.sum()/max(.05,held.mean())/d/A); bare=float((contains_xy(U,lx,ly)&gr&(top(F['blocks'],lx,ly)[0]>lz+4)).sum()/d/A)
+    q=dict(hit=round(hit,2),typ=round(typ,2),patch=round(patch),cover=round(float(U.buffer(.5).intersection(out).area/A),2),over=round(float(U.difference(out.buffer(2)).area/A),2),n=int(h.sum()),hid=round(hid,2),off=round(off,2),bare=round(bare,2),loose=round(float(loose),2))
+    q['pass']=bool(q['n']>=12 and hit>=.85 and patch<=max(70,.045*A) and q['cover']>=.86 and loose<=.08 and q['over']<=.25 and off<=.12 and bare<=.16 and hid<=.28); return q
+def again(F,A):
+    """A second flight over the same house, which the fit never saw. Gives the share of its roof points within a foot of this roof, or None when it can't say: too few points, or the house wasn't there yet."""
+    from fit import top
+    from shapely.ops import unary_union
+    from scipy.spatial import cKDTree
+    A=A[(A[:,3]!=7)&(A[:,3]!=18)]; x,y=F['rot'](A[:,0],A[:,1]); z=A[:,2]-F['base']; U=unary_union([b.poly() for b in F['blocks']]); g=(A[:,3]==2)&contains_xy(U.buffer(25),x,y)&~contains_xy(U.buffer(3),x,y); k=(A[:,3]!=2)&(A[:,5]<=1.5)&contains_xy(U.buffer(-3),x,y)
+    if k.sum()<60 or g.sum()<20: return None
+    z=z-np.median(z[g]-F['ground'](x[g],y[g])); x,y,z=x[k],y[k],z[k]; t=top(F['blocks'],x,y)[0] # old surveys can sit at another height altogether, so match the ground first
+    if (z>6).mean()<.5: return None
+    e=z-t; e=e-np.clip(np.median(e),-1,1); return float((abs(e)<1).mean())
 def solve(F,poly,keep=None,log=None):
     "Improve F in place. keep: which of its points may be used (the others are held back to test the result)."
     x,y,z=F['x'],F['y'],F['z']; k=np.ones(len(x),bool) if keep is None else keep; once=F['once']; w=np.where(F['flat'],1.,np.where(once,.6,.08)); lx,ly,lz,ground=F['low']
     u,v=shift(F['outline'],x[k],y[k],w[k],lx[ground],ly[ground]); out=translate(F['outline'],u,v); near=contains_xy(out.buffer(7),x,y); k=k&near; w=np.where(contains_xy(out.buffer(2.6),x,y),w,w*.35); n2=contains_xy(out.buffer(4),lx,ly)
-    S=Scene(x[k],y[k],z[k],w[k],lx[n2],ly[n2],lz[n2],out,F['dens'],F['least']); turns=sorted({b.a for b in F['blocks']}|{0.}); pool=[q for r in rects(out) for q in fits(S,0.,r)]; old=[of(b) for b in F['blocks']]
+    seen=k; thin=min(1.,3500/max(1,k.sum()))
+    if thin<1: rng=np.random.default_rng(4); k=k&(rng.random(len(k))<thin); n2=n2&(rng.random(len(n2))<thin)
+    dens,least=F['dens']*thin,max(10,int(F['least']*thin)); S=Scene(x[k],y[k],z[k],w[k],lx[n2],ly[n2],lz[n2],out,dens,least); turns=sorted({b.a for b in F['blocks']}|{0.}); pool=[q for r in rects(out) for q in fits(S,0.,r)]; old=[of(b) for b in F['blocks']]
     for b in old: pool+=fits(S,b.a,b.r)
     runs=[]
     if old: runs.append(polish(S,[b.copy() for b in old])); runs.append(grow(S,runs[0][0],pool,F['g0'],turns))
-    runs.append(grow(S,[],pool,F['g0'],turns)); L,end=min(runs,key=lambda t:t[1]); L,end=merge(S,*polish(S,L,8)); L=tidy(S,L)
+    runs.append(grow(S,[],pool,F['g0'],turns)); runs.sort(key=lambda t:t[1]); L,end=merge(S,*polish(S,runs[0][0],8)); judge=lambda L: check(dict(F,blocks=[b.block() for b in L],outline=out),seen); free=judge(L); was=L; S.end=time.time()+1.5
+    for S.strict in(1.,.5,.25): # now hold it to how roofs are built, and only loosen that if the scan plainly disagrees
+        T=[]
+        for start in(was,runs[1][0]) if len(runs)>1 and runs[1][1]<runs[0][1]+2*S.each else (was,): T.append(merge(S,*polish(S,[b.copy() for b in start],8)))
+        L,end=min(T,key=lambda t:t[1])
+        q=judge(L)
+        if q['hit']>=free['hit']-.035 and q['patch']<=max(50,free['patch']+20): break
+        S.end=time.time()+1
     if log is not None: log.update(costs=[round(r[1],1) for r in runs]+[round(end,1)],shift=(u,v))
-    L.sort(key=lambda b:-b.area()); F['blocks']=[b.block() for b in L]; F['outline']=out; F['moved']=(u,v); F['cost']=end; F['scene']=S; return F
+    L.sort(key=lambda b:-b.area()); F['blocks']=[b.block() for b in L]; F['outline']=out; F['moved']=(u,v); F['cost']=end; F['scene']=S; lift(F); eaves(F,keep if keep is not None else np.ones(len(x),bool)); return F
