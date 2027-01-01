@@ -39,7 +39,7 @@
   }
 
   /* ---------- the result ---------- */
-  const PARTS = [['ridge', 'Ridges'], ['hip', 'Hips'], ['valley', 'Valleys'], ['eave', 'Eaves'], ['rake', 'Rakes'], ['step', 'Wall flashing']], cost = (s = shingle) => Quote.price(now.m, s, now.h.how, now.st);
+  const PARTS = [['ridge', 'Ridges'], ['hip', 'Hips'], ['valley', 'Valleys'], ['eave', 'Eaves'], ['rake', 'Rakes'], ['step', 'Wall flashing']], cost = (s = shingle) => Quote.price(now.m, s, now.h.how, now.st, now.h.range);
   const WHY = { // why a roof is not drawn: the line up top, then the note below the scan
     which: ["We can't tell which building this address is", "This is the real laser scan of the closest building{y}. If it isn't yours, try the full address with the city and ZIP code."],
     scan: ["The laser scan doesn't cover this whole house", "This is the part it reached{y}."],
@@ -48,7 +48,7 @@
   function headline(ms) { // the one big fact of each view
     const { h, m, sure } = now, p = cost(), q = h.test; roll++;
     if (h.many) { now.long = 12; say('This building is large and may hold several homes, so we can measure it but not price your part.'); if (tab !== 'measure') return words("Let's visit"); }
-    if (tab === 'measure') { now.long = 11; say(q?.hit && !wide.matches ? `${m.sq.toFixed(1)} squares. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
+    if (tab === 'measure') { now.long = 11; const near = h.range ? `${h.range[0].toFixed(1)} to ${h.range[1].toFixed(1)} squares` : ''; say(near && q?.hit ? `Most likely ${near}. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit && !wide.matches ? `${m.sq.toFixed(1)} squares. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
     if (!sure) { now.long = 17; say(`${h.points ? (WHY[q?.why] || WHY.fit)[0] : 'No laser scan covers this house yet'}, so this is a wide range.`); return words(`${usd(p.low)} – ${usd(p.high)}`); }
     now.long = 7; say(tab === 'price' ? `${num(m.area)} sq ft of roof at ${usd(p.square)} per square (100 sq ft).` : `Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`); const to = hundred(p.total), from = shown || to * .55, id = roll, t0 = performance.now(); $('#big').textContent = usd(to); shown = to; if (!ms || calm) return stage.big(usd(to));
     const step = t => { if (id !== roll) return; const k = Math.min(1, (t - t0) / ms); stage.big(usd(hundred(from + (to - from) * (1 - Math.pow(1 - k, 4))))); if (k < 1) requestAnimationFrame(step); }; step(t0);
