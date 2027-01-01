@@ -238,6 +238,7 @@ def build(F,poly,road,info):
         if not any(o['n'][0]*q['n'][0]+o['n'][1]*q['n'][1]>.98 and math.hypot(o['at'][0]-q['at'][0],o['at'][1]-q['at'][1])<(o['w']+q['w'])/2+1.2 and o['z0']<q['z1']+.5 and q['z0']<o['z1']+.5 for q in keep): keep.append(o)
     open_[:]=keep
     doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
+    bushes=[q for q in bushes if not any(o.get('kind')=='garage' and abs((q[0]-o['at'][0])*-o['n'][1]+(q[1]-o['at'][1])*o['n'][0])<o['w']/2+1.4 and 0<(q[0]-o['at'][0])*o['n'][0]+(q[1]-o['at'][1])*o['n'][1]<14 for o in open_)] # nothing grows where the car goes
     size=math.hypot(L,W)*1.04
     spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))
     spec['leaks']=round(leaks(dict(spec['real'],_in=[Block(b.P,inset(b.r),b.a) for b in bl])),4)
@@ -247,12 +248,12 @@ def build(F,poly,road,info):
     return spec
 def entry(bl,rects,main,open_):
     """The best place left for a front door: on a wall that faces the street, in the open, near its middle, and close to the front. Every house gets one, so if no spot is good the least bad one is used."""
-    G=[o for o in open_ if o.get('kind')=='garage']; best=None
+    G=[o for o in open_ if o.get('kind')=='garage']; best=None; own=[any(Block(b.P,q,b.a).inside(o['at'][0]-o['n'][0]*2,o['at'][1]-o['n'][1]*2) for o in G) for b,q in zip(bl,rects)] # parts that hold a garage: people go in through the house
     for i,(b,q) in enumerate(zip(bl,rects)):
         for a,e,f in(((q[0],q[1]),(q[2],q[1]),(0,-1)),((q[0],q[1]),(q[0],q[3]),(-1,0)),((q[2],q[1]),(q[2],q[3]),(1,0))):
             a,e=b.at(*a),b.at(*e); l=math.hypot(e[0]-a[0],e[1]-a[1]); n=(round(f[0]*math.cos(b.a)-f[1]*math.sin(b.a),4),round(f[1]*math.cos(b.a)+f[0]*math.sin(b.a),4)) if b.a else f
             for t in np.linspace(min(2.6,l/2),max(l-2.6,l/2),max(1,int(l))):
-                x,y=a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l; top=min(float(b.z(x+(e[0]-a[0])/l*d,y+(e[1]-a[1])/l*d)) for d in(-2,2))-1; cost=abs(t/l-.5)+max(0,y)*.03+.3*(b is not main)+(4 if n[1]>-.7 else 0)+(l<5)*6+max(0,7.9-top)*2
+                x,y=a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l; top=min(float(b.z(x+(e[0]-a[0])/l*d,y+(e[1]-a[1])/l*d)) for d in(-2,2))-1; cost=abs(t/l-.5)+max(0,y)*.03+.3*(b is not main)+1.5*(own[i] and b is not main)+(4 if n[1]>-.7 else 0)+(l<5)*6+max(0,7.9-top)*2
                 for u in(-2.1,0,2.1):
                     X,Y=x+(e[0]-a[0])/l*u+n[0]*.6,y+(e[1]-a[1])/l*u+n[1]*.6
                     if any(o is not b and o.inside(X,Y,.5-IN) and float(o.z(X,Y))>1 for o in bl): cost+=8 # inside another part of the house
