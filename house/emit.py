@@ -1,5 +1,5 @@
 # fitted blocks -> the measured-house spec that roof.js / house3d.js draw. x left to right from the street, y back from it, feet.
-import math,numpy as np,fit
+import math,sys,numpy as np,fit,yard
 from fit import Block,half,top
 from shapely.geometry import Point,LineString,Polygon,box
 from shapely.ops import unary_union,nearest_points
@@ -176,6 +176,11 @@ def build(F,poly,road,info):
     for i,b in enumerate(bl):
         w,d=b.r[2]-b.r[0],b.r[3]-b.r[1]
         if b is not main and low(b)<13 and w>=12 and d>=17 and w*d<1100 and abs(b.poly().bounds[1]-main.r[1])<26 and not garage and b.poly().bounds[1]<W*.5: garage.append(i)
+    try: drive,lot=drives(info.get('A'),bl,rects,road,rot,k,x0,y0,gnd)
+    except Exception as e: print('drive',repr(e),file=sys.stderr); drive=None; lot=None # only a detail of the drawing
+    if lot: # a low wing with lawn right up to it is no garage
+        garage=[i for i in garage for b,q in[(bl[i],rects[i])] if not lot.plain(b.at((q[0]+q[2])/2,q[1]),(math.sin(b.a),-math.cos(b.a)),min(q[2]-q[0],20))]
+    if drive: garage=[] # a drive shows where the garage really is; without one, a low wing at the front is the best guess
     doors=0
     for i,b in enumerate(bl):
         q=rects[i]
@@ -196,7 +201,11 @@ def build(F,poly,road,info):
                         if j!=i and o.inside(x,y,.5-IN) and float(o.z(x,y))>z0-.3: return False
                         if j!=i and o.inside(x,y) and z0-.3<float(o.z(x,y))<z1+1: return False
                 return min(H(t-w/2),H(t+w/2))>z1+.5
-            gt=float(np.median(gnd([at(t)[0] for t in tt],[at(t)[1] for t in tt]))); open1=lambda t,w,z0,z1,kind=None:open_.append(dict(n=list(n),at=[r2(at(t)[0]),r2(at(t)[1])],w=w,z0=r1(z0),z1=r1(z1),guess=1,**({'kind':kind} if kind else {})))
+            gt=float(np.median(gnd([at(t)[0] for t in tt],[at(t)[1] for t in tt]))); inn=(lambda t,w:False); open1=lambda t,w,z0,z1,kind=None:open_.append(dict(n=list(n),at=[r2(at(t)[0]),r2(at(t)[1])],w=w,z0=r1(z0),z1=r1(z1),guess=1,**({'kind':kind} if kind else {})))
+            if drive and drive[:2]==(i,f0):
+                _,_,mid,wide=drive; m=2 if wide>=17 and l>=20 else 1; mid=min(max(mid,5.3*m+.3),l-5.3*m-.3); xy=at(mid); h0=max(float(gnd([xy[0]],[xy[1]])[0]),-9.5)
+                for s in range(m): open1(mid+(s-(m-1)/2)*10.5,9.4,h0+.1,min(h0+7.5,H(mid)-.3),'garage')
+                inn=lambda t,w:abs(t-mid)<5.25*m-.5+w/2+1.25
             if i in garage and face:
                 m=max(1,int((l-1.5)//10.5)); m=min(m,3); h0=max(gt,-3)
                 S=[l*(s+.5)/m for s in range(m)]
@@ -210,7 +219,7 @@ def build(F,poly,road,info):
                 for h in range(nw):
                     t=l*(h+.5)/nw; lo=base+s*9+2.6; hi=lo+4.5; roof=min(H(t-1.8),H(t+1.8))-.55
                     if s==0 and hi>roof: hi=roof; lo=max(base+1.6,hi-4.2)
-                    if s==0 and face and b is main and not doors and h==nw//2 and clear(t,3.6,base,min(base+7.6,roof)):
+                    if s==0 and face and b is main and not doors and h==nw//2 and not inn(t,4.2) and clear(t,3.6,base,min(base+7.6,roof)):
                         open1(t,4.2,base+.1,min(base+7.7,roof),'door'); doors=1; X=at(t); boards.append([r1(X[0]-3),r1(X[0]+3),r1(X[1]-4),r1(X[1]),-.8,1,'pave',1]); yy=X[1]-4
                         for s2 in range(3): gm=float(gnd([X[0]],[yy-5-s2*10])[0]); paved.append([r1(X[0]-2),r1(yy-(s2+1)*min(10,dist/5)),r1(X[0]+2),r1(yy-s2*min(10,dist/5)-.15),r2(gm+.2)])
                         continue
@@ -220,19 +229,91 @@ def build(F,poly,road,info):
                 for t in np.arange(2.5,l-1.5,3.6):
                     x,y=at(t)
                     if clear(t,2,0,2) : bushes.append([r1(x+n[0]*2.2+.3*math.sin(t*9)),r1(y+n[1]*2.2),r1(1.3+.35*math.sin(t*5))])
-    if not doors: # a wing covers the middle of the front: take the front-most wall that has room
-        c2=[o for o in open_ if o['n']==[0,-1] and o['z0']<5 and o.get('kind')!='garage']
-        if c2: o=min(c2,key=lambda o:(o['at'][1],abs(o['at'][0]-L/2))); o.update(kind='door',z0=FL+.1,z1=max(o['z1'],FL+6.9),w=4.2); boards.append([r1(o['at'][0]-3),r1(o['at'][0]+3),r1(o['at'][1]-4),r1(o['at'][1]),-.8,1,'pave',1]); bushes=[q for q in bushes if abs(q[0]-o['at'][0])>3.6 or abs(q[1]-o['at'][1])>6]
+    if not doors: # a wing or the garage covers the middle of the front
+        at,n=entry(bl,rects,main,open_)
+        while n[1]>-.7 and sum(o.get('kind')=='garage' for o in open_)>1: open_.remove([o for o in open_ if o.get('kind')=='garage'][-1]); at,n=entry(bl,rects,main,open_) # garage doors right across the front: one gives way
+        x,y,top=at; open_.append(dict(n=list(n),at=[r2(x),r2(y)],w=4.2,z0=r1(FL+.1),z1=r1(min(FL+7.7,top)),guess=1,kind='door')); boards.append([r1(x-3),r1(x+3),r1(y-4),r1(y),-.8,1,'pave',1]); bushes=[q for q in bushes if abs(q[0]-x)>3.6 or abs(q[1]-y)>6]
     keep=[] # two blocks can share one wall, and each gives it windows: leave out any that would touch
-    for o in sorted(open_,key=lambda o:{'garage':0,'door':1}.get(o.get('kind'),2)):
+    for o in sorted(open_,key=lambda o:{'door':0,'garage':1}.get(o.get('kind'),2)):
         if not any(o['n'][0]*q['n'][0]+o['n'][1]*q['n'][1]>.98 and math.hypot(o['at'][0]-q['at'][0],o['at'][1]-q['at'][1])<(o['w']+q['w'])/2+1.2 and o['z0']<q['z1']+.5 and q['z0']<o['z1']+.5 for q in keep): keep.append(o)
     open_[:]=keep
     doors=[o for o in open_ if o.get('kind')=='door']; bushes=[q for q in bushes if all(abs(q[0]-o['at'][0])>3.4 for o in doors)]
+    bushes=[q for q in bushes if not any(o.get('kind')=='garage' and abs((q[0]-o['at'][0])*-o['n'][1]+(q[1]-o['at'][1])*o['n'][0])<o['w']/2+1.4 and 0<(q[0]-o['at'][0])*o['n'][0]+(q[1]-o['at'][1])*o['n'][1]<14 for o in open_)] # nothing grows where the car goes
     size=math.hypot(L,W)*1.04
     spec=dict(kind='gable',L=r1(L),W=r1(W),p=r1(max((math.hypot(p[0],p[1]) for p in main.P))*12),stories=max(1,min(3,int((low(main)+2.2)//9))),layers=1,real=dict(wall=wall,rise=r2(main_r-wall),view=[r1(L/2),r1(W/2),r1(size)],ground=dict(x0=r1(GX),y0=r1(GY),step=ST,nx=nx,ny=nx,z=[r1(v) for v in gg]),facets=out,edges=edges,walls=walls,boards=boards,open=open_,decks=[],paved=paved,bushes=bushes,trees=trees(info.get('A'),back,rot,th,F,L,W,size,g0,paved)))
     spec['leaks']=round(leaks(dict(spec['real'],_in=[Block(b.P,inset(b.r),b.a) for b in bl])),4)
+    try: spec['real']['sheds']=[q for q in (shed(h,info['A'],rot,k,x0,y0,g0,F['base'],L,W,size) for h in info['sheds']()) if q] if F and info.get('A') is not None else []
+    except Exception as e: print('shed',repr(e),file=sys.stderr); spec['real']['sheds']=[]
     spec['scan']=scan(info.get('A'),rot,th,F,k,x0,y0,g0,U,size,L,W)
     return spec
+def entry(bl,rects,main,open_):
+    """The best place left for a front door: on a wall that faces the street, in the open, near its middle, and close to the front. Every house gets one, so if no spot is good the least bad one is used."""
+    G=[o for o in open_ if o.get('kind')=='garage']; best=None; own=[any(Block(b.P,q,b.a).inside(o['at'][0]-o['n'][0]*2,o['at'][1]-o['n'][1]*2) for o in G) for b,q in zip(bl,rects)] # parts that hold a garage: people go in through the house
+    for i,(b,q) in enumerate(zip(bl,rects)):
+        for a,e,f in(((q[0],q[1]),(q[2],q[1]),(0,-1)),((q[0],q[1]),(q[0],q[3]),(-1,0)),((q[2],q[1]),(q[2],q[3]),(1,0))):
+            a,e=b.at(*a),b.at(*e); l=math.hypot(e[0]-a[0],e[1]-a[1]); n=(round(f[0]*math.cos(b.a)-f[1]*math.sin(b.a),4),round(f[1]*math.cos(b.a)+f[0]*math.sin(b.a),4)) if b.a else f
+            for t in np.linspace(min(2.6,l/2),max(l-2.6,l/2),max(1,int(l))):
+                x,y=a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l; top=min(float(b.z(x+(e[0]-a[0])/l*d,y+(e[1]-a[1])/l*d)) for d in(-2,2))-1; cost=abs(t/l-.5)+max(0,y)*.03+.3*(b is not main)+1.5*(own[i] and b is not main)+(4 if n[1]>-.7 else 0)+(l<5)*6+max(0,7.9-top)*2
+                for u in(-2.1,0,2.1):
+                    X,Y=x+(e[0]-a[0])/l*u+n[0]*.6,y+(e[1]-a[1])/l*u+n[1]*.6
+                    if any(o is not b and o.inside(X,Y,.5-IN) and float(o.z(X,Y))>1 for o in bl): cost+=8 # inside another part of the house
+                    elif any(o is not b and o.inside(X,Y) and 1<float(o.z(X,Y))<9 for o in bl): cost+=3
+                if any(math.hypot(o['at'][0]-x,o['at'][1]-y)<(o['w']+4.2)/2+1.25 for o in G): cost+=8
+                if best is None or cost<best[0]: best=(cost,(x,y,max(top,8)),n)
+    return best[1:]
+def drives(A,bl,rects,road,rot,k,x0,y0,gnd):
+    "The wall a driveway runs up to, as (block, side, place along it, width of the drive), or None; and the yard it was seen in. It must be tall enough for a car and have room behind it."
+    if A is None or road is None or A.shape[1]<7: return None,None
+    def to(x,y):
+        x,y=rot(x,y)
+        for _ in range(k): x,y=-y,x
+        return x-x0,y-y0
+    from shapely.ops import transform
+    roof=unary_union([b.poly() for b in bl]); Y=yard.Yard(*to(A[:,0],A[:,1]),A,roof,transform(lambda x,y:to(np.asarray(x),np.asarray(y)),road),(roof.centroid.x,roof.centroid.y))
+    if not Y.ok: return None,None
+    best=None; inner=[Block(b.P,q,b.a) for b,q in zip(bl,rects)]
+    for i,(b,q) in enumerate(zip(bl,rects)):
+        W,D=q[2]-q[0],q[3]-q[1]
+        for f,a,e in (((0,-1),(q[0],q[1]),(q[2],q[1])),((0,1),(q[0],q[3]),(q[2],q[3])),((-1,0),(q[0],q[1]),(q[0],q[3])),((1,0),(q[2],q[1]),(q[2],q[3]))):
+            a,e=b.at(*a),b.at(*e); l=math.hypot(e[0]-a[0],e[1]-a[1]); n=(f[0]*math.cos(b.a)-f[1]*math.sin(b.a),f[1]*math.cos(b.a)+f[0]*math.sin(b.a)); got=[]
+            if l<11: continue
+            for t in np.arange(5.5,l-5.4,2):
+                x,y=a[0]+(e[0]-a[0])*t/l,a[1]+(e[1]-a[1])*t/l
+                if float(b.z(x,y))-.5-max(float(gnd([x],[y])[0]),-9.5)<7.1 or any(o.inside(x+n[0]*d+(e[0]-a[0])/l*u,y+n[1]*d+(e[1]-a[1])/l*u) for o in inner if o is not inner[i] for d in(.6,8) for u in(-4,0,4)): continue
+                if not all(any(o.inside(x-n[0]*d,y-n[1]*d,.3) for o in inner) for d in(6,12,17)): continue
+                s,w=Y.leads((x+n[0]*IN,y+n[1]*IN),n,9.)
+                if s: got.append((s,t,w))
+            if got:
+                s=max(g[0] for g in got)*(1 if f==(0,-1) else .7 if f[0] else .5)*min(1,.5+len(got)/6); g=[v for v in got if v[0]>=.6*max(u[0] for u in got)]
+                if (f==(0,-1) or s>.15) and (best is None or s>best[0]): best=(s,i,f,float(np.mean([v[1] for v in g])),max(float(np.median([v[2] for v in g])),9+max(v[1] for v in g)-min(v[1] for v in g)))
+    return best and best[1:],Y
+def shed(h,A,rot,k,x0,y0,g0,base,L,W,size):
+    """A separate garage, for the drawing only: a plain gable at the height and pitch the scan shows, with its big door toward the street. Its roof is not part of the house's size."""
+    from shapely.ops import transform
+    def to(x,y):
+        x,y=rot(x,y)
+        for _ in range(k): x,y=-y,x
+        return x-x0,y-y0
+    r=np.array(h.minimum_rotated_rectangle.exterior.coords[:4]); x,y=to(r[:,0],r[:,1]); P=np.c_[x,y]
+    if np.hypot(*(P.mean(0)-[L/2,W/2]))>size*.95: return None
+    a,b=P[1]-P[0],P[2]-P[1]
+    if a[0]*b[1]-a[1]*b[0]<0: P=P[::-1]
+    f=min(range(4),key=lambda i:(P[i]+P[(i+1)%4])[1]/2+(np.hypot(*(P[(i+1)%4]-P[i]))<10)*50); P=np.roll(P,-f,0); u,v=P[1]-P[0],P[3]-P[0]; w,d=np.hypot(*u),np.hypot(*v); u,v=u/w,v/d # P[0] to P[1] is the side with the door
+    if min(w,d)<10: return None
+    a=A[(A[:,3]!=7)&(A[:,3]!=18)]; X,Y=to(a[:,0],a[:,1]); Z=a[:,2]-base-g0; s,t=(X-P[0,0])*u[0]+(Y-P[0,1])*u[1],(X-P[0,0])*v[0]+(Y-P[0,1])*v[1]; on=(s>1)&(s<w-1)&(t>1)&(t<d-1); ring=(s>-9)&(s<w+9)&(t>-9)&(t<d+9)&(a[:,3]==2); z0=float(np.median(Z[ring])); up=on&(Z>z0+5)&(Z<z0+24)
+    if up.sum()<20: return None
+    best=None
+    for ax,q,m in((0,s,w),(1,t,d)): # which way the ridge runs: fit height = top - pitch * distance from the middle
+        c=np.abs(q[up]-m/2); M=np.c_[np.ones(len(c)),-c]; e=np.ones(len(c))
+        for _ in range(6): co=np.linalg.lstsq(M*e[:,None],Z[up]*e,rcond=None)[0]; e=1/np.sqrt(np.abs(M@co-Z[up])+.2)
+        n=float(np.median(np.abs(M@co-Z[up])))
+        if best is None or n<best[0]-.05: best=(n,ax,float(co[0]),float(np.clip(co[1],0,1.1)),m)
+    _,ax,top,s0,m=best; eave=max(z0+7.6,min(top-s0*m/2,z0+13)); top=max(eave+.1,eave+s0*m/2); at=lambda p,q,z:[r2(P[0,0]+u[0]*p+v[0]*q),r2(P[0,1]+u[1]*p+v[1]*q),r2(z)]; o=.9; lo=eave-s0*o; n=lambda a:[r2(a[0]),r2(a[1]),0]; wall=lambda c,a:dict(n=n(a),k='wall',pts=c)
+    if ax==0: roof=[[at(-o,-o,lo),at(w/2,-o,top),at(w/2,d+o,top),at(-o,d+o,lo)],[at(w/2,-o,top),at(w+o,-o,lo),at(w+o,d+o,lo),at(w/2,d+o,top)]]; g1,g2=[at(w/2,0,top-.3)],[]
+    else: roof=[[at(-o,-o,lo),at(w+o,-o,lo),at(w+o,d/2,top),at(-o,d/2,top)],[at(-o,d/2,top),at(w+o,d/2,top),at(w+o,d+o,lo),at(-o,d+o,lo)]]; g1,g2=[],[at(w,d/2,top-.3)]
+    b=z0-1; e=eave-.3; back=[at(w/2,d,top-.3)] if ax==0 else []; left=[at(0,d/2,top-.3)] if ax else []
+    walls=[wall([at(0,0,b),at(w,0,b),at(w,0,e),*g1,at(0,0,e)],-v),wall([at(0,d,b),at(w,d,b),at(w,d,e),*back,at(0,d,e)],v),wall([at(0,0,b),at(0,d,b),at(0,d,e),*left,at(0,0,e)],-u),wall([at(w,0,b),at(w,d,b),at(w,d,e),*g2,at(w,0,e)],u)]
+    k2=2 if w>=21 else 1; return dict(roof=roof,walls=walls,open=[dict(n=n(-v)[:2],at=at(w/2+(i-(k2-1)/2)*10.2,0,0)[:2],w=9.,z0=r1(z0+.1),z1=r1(z0+7.1),guess=1,kind='garage') for i in range(k2)],area=r1(w*d*math.sqrt(1+s0*s0)))
 def scan(A,rot,th,F,k,x0,y0,g0,U,size,L,W):
     """The laser points themselves, in the drawing's own feet: the house, then what stands around it, then the ground. Thinned, and packed as tenths of a foot."""
     import base64

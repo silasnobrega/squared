@@ -10,10 +10,12 @@
 <link rel="preload" href="fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="sample.json" as="fetch" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>/* whoever chose night before starts in it, from the first frame */
+try { if (localStorage.getItem('light') === 'night') { document.documentElement.classList.add('night'); document.querySelector('meta[name=theme-color]').content = '#06080c'; } } catch { }</script>
 </head>
 <body data-view="start">
 <div id="stage"></div>
-<header><a href="./" id="home"></a><p id="where" hidden><span></span><button data-act="again">Change</button></p></header>
+<header><a href="./" id="home"></a><p id="where" hidden><span></span><button data-act="again">Change</button></p><button id="night" role="switch" aria-checked="false" aria-label="Night mode" title="Day or night"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path class="m sun" d="M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7"/><path class="m moon" stroke-linejoin="round" d="M20.5 14.2A8.8 8.8 0 1 1 9.8 3.5a7 7 0 0 0 10.7 10.7Z"/></svg></button></header>
 <main>
   <p id="say">Type your address to see your house in 3D and what a new roof costs. <small>It's free, and you don't have to give your phone number.</small></p>
   <h1 id="big" class="sr" aria-live="polite">Price a new roof</h1>

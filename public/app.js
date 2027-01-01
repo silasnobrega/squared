@@ -3,10 +3,17 @@
   const $ = s => document.querySelector(s), C = COMPANY, body = document.body, esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), usd = n => '$' + Math.round(n).toLocaleString('en-US'), num = n => Math.round(n).toLocaleString('en-US'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches, hundred = n => Math.round(n / 100) * 100;
   $('#home').textContent = C.name;
   const host = $('#stage');
-  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big', 'cap'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
+  const real = Stage(host), nop = async () => true, stage = real || Object.fromEntries(['room', 'color', 'wait', 'show', 'view', 'pick', 'layers', 'big', 'cap', 'day'].map(k => [k, nop])), wide = matchMedia('(min-width:1001px),(min-width:600px) and (max-height:500px)'), sample = fetch('sample.json').then(r => r.json()).catch(() => null);
   if (!real) { $('#big').classList.remove('sr'); $('#big').style.cssText = 'position:fixed;top:26%;left:0;right:0;text-align:center;font-size:clamp(44px,11vw,150px);line-height:1;letter-spacing:-.05em'; }
   let color = C.colors[0], shingle = C.shingles[0], now = null, turn = 0, tab = 'design', at = ''; // at: the address on screen or on its way
   stage.color(color.tones, true);
+
+  /* day and night: the sun sets over the whole page at once, and the choice is kept for the next visit */
+  const root = document.documentElement, dark = () => root.classList.contains('night'), lamp = $('#night'); let set = 0; lamp.setAttribute('aria-checked', dark()); if (dark()) stage.day(false, true);
+  lamp.addEventListener('click', () => {
+    const n = !dark(), me = ++set; root.classList.add('turning'); root.classList.toggle('night', n); lamp.setAttribute('aria-checked', n); $('meta[name=theme-color]').content = n ? '#06080c' : '#c4cad1'; stage.day(!n); setTimeout(() => me === set && root.classList.remove('turning'), 2700);
+    try { localStorage.setItem('light', n ? 'night' : 'day'); } catch { }
+  });
 
   /* who gets which part of the screen: the giant words up top in a space of their own, and the house below them */
   function room() {
@@ -37,7 +44,7 @@
   async function home(msg) { const me = ++turn; leave('start'); now = null; at = ''; tab = 'design'; shingle = C.shingles[0]; clean(); say(HELLO[1], HELLO[2]); words(HELLO[0]); view('start'); const o = $('#oops'); o.hidden = !msg; o.textContent = msg || ''; if (/try again/i.test(msg || '') && $('#addr').value) { const b = document.createElement('button'); b.textContent = 'Try again'; b.onclick = () => $('#ask').requestSubmit(); o.append(b); } document.title = `${C.name}: what a new roof costs on your house`; const d = await sample; if (me === turn && d) stage.show(d.spec, d.points, true, false, () => { }, color.tones); }
 
   const tell = (a, b = '') => { for (const [k, t] of [['#w1', a], ['#w2', b]]) { const e = $(k); if (e.textContent === t) continue; ghost(e); e.textContent = t; e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); } };
-  async function ask(q) { const r = await fetch('api/quote?' + new URLSearchParams({ ...q, v: 6 })), d = await r.json().catch(() => null); if (!d) throw Error('The quote did not load. Please try again.'); if (d.err) throw Error(d.err); return d; }
+  async function ask(q) { const r = await fetch('api/quote?' + new URLSearchParams({ ...q, v: 8 })), d = await r.json().catch(() => null); if (!d) throw Error('The quote did not load. Please try again.'); if (d.err) throw Error(d.err); return d; }
   async function go(addr) {
     addr = addr.trim(); if (!addr) return; leave('work'); clean(); now = null; at = addr; if (read() !== addr) history.pushState(null, '', '#' + encodeURIComponent(addr)); const me = ++turn, line = addr.split(',')[0].replace(/\d+(ST|ND|RD|TH)\b|\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase()); document.activeElement?.blur(); $('#oops').hidden = true; say(''); view('work'); tell('Finding your house', line); $('#big').textContent = said.at = ''; stage.wait();
     const late = setTimeout(() => me === turn && tell($('#w1').textContent, 'Still going. The first one takes longer.'), 9000), later = setTimeout(() => me === turn && tell($('#w1').textContent, 'The scan for this area is slow to load. It can take about a minute.'), 20000);
