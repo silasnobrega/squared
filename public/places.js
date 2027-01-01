@@ -49,6 +49,13 @@
     }
     return [...got.values()].sort((a, b) => a.v - b.v).slice(0, max).map(g => ({ line: g.line, town: g.town, full: g.line + ', ' + g.town }));
   }
+  /* which state a house is in: from the address, else from the towns nearest the map point */
+  async function state(addr, pt) {
+    const w = norm(addr.replace(/\b\d{5}(-\d{4})?\s*$/, '')).split(' '), all = new Set(Object.values(ST)), end = w.at(-1); if (/,|\d{5}(-\d{4})?\s*$/.test(addr) && (all.has(end) || end === 'dc')) return end.toUpperCase();
+    for (const n of [2, 1]) { const t = w.slice(-n).join(' '), v = Object.keys(ST).find(k => norm(k) === t); if (v && w.length > n + 2) return ST[v].toUpperCase(); }
+    const B = await load(), z = /\b(\d{5})(-\d{4})?\s*$/.exec(addr), p = z && B.zip.get(z[1]); if (p) return p.s.toUpperCase(); if (!pt) return '';
+    let best = null, d0 = 9; for (const q of B.P) { const d = Math.hypot((q.x - pt[0]) * Math.cos(pt[1] / 57.3), q.y - pt[1]); if (d < d0) { d0 = d; best = q; } } return best ? best.s.toUpperCase() : '';
+  }
   /* the list under an address box. Works for any input in BOXES, by mouse, touch or keys. */
   const BOXES = '#addr', esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); let box = null, L = [], at = -1, turn = 0, timer = 0, leads = () => [];
   const shut = () => { turn++; clearTimeout(timer); at = -1; L = []; box?.nextElementSibling?.matches?.('.adl') && box.nextElementSibling.remove(); box?.setAttribute('aria-expanded', 'false'); box?.removeAttribute('aria-activedescendant'); };
@@ -62,5 +69,5 @@
   document.addEventListener('pointerdown', e => { if (e.target.closest?.('.adl')) e.preventDefault(); }, true); document.addEventListener('mousedown', e => { if (e.target.closest?.('.adl')) e.preventDefault(); }, true);
   document.addEventListener('click', e => { const o = e.target.closest?.('.adl li'); if (o) { e.preventDefault(); e.stopPropagation(); pick(+o.dataset.i); } }, true);
   document.addEventListener('keydown', e => { if (!on(e) || !L.length) return; const k = e.key; if (k === 'ArrowDown' || k === 'ArrowUp') { at = (at + (k === 'ArrowDown' ? 1 : L.length + (at < 0 ? 0 : -1))) % L.length; draw(); } else if (k === 'Enter' && at >= 0) pick(at); else if (k === 'Escape') shut(); else return; e.preventDefault(); e.stopPropagation(); }, true);
-  window.Places = { suggest, norm, set leads(f) { leads = f; } };
+  window.Places = { suggest, state, called: c => (Object.keys(ST).find(k => ST[k] === c.toLowerCase()) || '').replace(/\b[a-z]/g, x => x.toUpperCase()), norm, set leads(f) { leads = f; } };
 })();

@@ -1,8 +1,8 @@
 # Squared instant quote
 
-A homeowner types an address, sees their own house in 3D, picks a shingle color, and gets a roof price with the measurements behind it. The prices are made up.
+A homeowner types an address, sees their own house in 3D, picks a shingle color, and gets a roof price with the measurements behind it. The prices are researched averages until the company's own go in.
 
-- **Change the company, prices, colors or shingles:** `public/prices.js`.
+- **Change the company, prices, colors or shingles:** `public/prices.js`. Set `mine` on a shingle to use your own price per square. The sources for the researched prices are at the top of that file, and `node tools/check_prices.js` compares quotes with real bids.
 - **The page:** `public/`. `quote.js` turns measurements into a price, `stage.js` draws the house, `places.js` and `ad/` suggest addresses.
 - **The 3D:** edit `web/src/`, then `cd web && npm install && npm run build`, which writes `public/stage.js` and `public/bake.js`. Commit both. `python tools/sample.py` remakes the made-up house on the first screen.
 - **The quote server:** `api/quote.py`, which uses `house/` to find the house on Overture Maps and measure its roof from public USGS laser scans. There is no AI in it.

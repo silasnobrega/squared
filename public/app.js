@@ -31,15 +31,15 @@
     const late = setTimeout(() => me === turn && tell($('#w1').textContent, 'Still going. The first one takes longer.'), 9000), later = setTimeout(() => me === turn && tell($('#w1').textContent, 'The scan for this area is slow to load. It can take about a minute.'), 20000);
     try {
       const { at } = await ask({ find: addr }); if (me !== turn) return; tell('Reading the laser scan', line);
-      const h = await ask({ house: addr, at: at.join() }); if (me !== turn) return; clearTimeout(late); clearTimeout(later);
+      const [h, st] = await Promise.all([ask({ house: addr, at: at.join() }), Places.state(addr, at).catch(() => '')]); if (me !== turn) return; clearTimeout(late); clearTimeout(later);
       const g = Roof.build(h.spec); h.spec.real.facets.forEach((f, i) => { f.area = g.facets[i].area; }); if (h.points) tell(`${num(h.points.seen)} laser points`, h.year ? `Your lot, scanned from the air in ${h.year}` : 'Your lot, scanned from the air'); else tell('Drawing your house');
-      const sure = h.how === 'measured'; now = { addr, h, g, sure, m: Quote.measure(g), pick: null }; tab = 'design'; const done = stage.show(h.spec, h.points, false, !sure);
+      const sure = h.how === 'measured'; now = { addr, st, h, g, sure, m: Quote.measure(g), pick: null }; tab = 'design'; const done = stage.show(h.spec, h.points, false, !sure);
       await new Promise(r => setTimeout(r, calm ? 0 : 3100)); if (me !== turn) return; history.replaceState(null, '', '#' + encodeURIComponent(addr)); document.title = `${line} roof price, ${C.name}`; $('#where span').textContent = line; shown = 0; dock(); view('result'); headline(1500); room(); await done;
     } catch (e) { clearTimeout(late); clearTimeout(later); if (me === turn) { quiet(); home(e instanceof TypeError ? 'You seem to be offline. Check your connection and try again.' : e.message); } }
   }
 
   /* ---------- the result ---------- */
-  const PARTS = [['ridge', 'Ridges'], ['hip', 'Hips'], ['valley', 'Valleys'], ['eave', 'Eaves'], ['rake', 'Rakes'], ['step', 'Wall flashing']], cost = (s = shingle) => Quote.price(now.m, s, now.h.how);
+  const PARTS = [['ridge', 'Ridges'], ['hip', 'Hips'], ['valley', 'Valleys'], ['eave', 'Eaves'], ['rake', 'Rakes'], ['step', 'Wall flashing']], cost = (s = shingle) => Quote.price(now.m, s, now.h.how, now.st);
   const WHY = { // why a roof is not drawn: the line up top, then the note below the scan
     which: ["We can't tell which building this address is", "This is the real laser scan of the closest building{y}. If it isn't yours, try the full address with the city and ZIP code."],
     scan: ["The laser scan doesn't cover this whole house", "This is the part it reached{y}."],
@@ -48,24 +48,31 @@
   function headline(ms) { // the one big fact of each view
     const { h, m, sure } = now, p = cost(), q = h.test; roll++;
     if (h.many) { now.long = 12; say('This building is large and may hold several homes, so we can measure it but not price your part.'); if (tab !== 'measure') return words("Let's visit"); }
-    if (tab === 'measure') { now.long = 11; say(q?.hit && !wide.matches ? `${Math.round(q.hit * 100)}% of ${num(q.n)} laser points we held back land within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
+    if (tab === 'measure') { now.long = 11; say(q?.hit && !wide.matches ? `${m.sq.toFixed(1)} squares. ${Math.round(q.hit * 100)}% of ${num(q.n)} test points landed within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
     if (!sure) { now.long = 17; say(`${h.points ? (WHY[q?.why] || WHY.fit)[0] : 'No laser scan covers this house yet'}, so this is a wide range.`); return words(`${usd(p.low)} – ${usd(p.high)}`); }
-    now.long = 7; say(`Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`); const to = hundred(p.total), from = shown || to * .55, id = roll, t0 = performance.now(); $('#big').textContent = usd(to); shown = to; if (!ms || calm) return stage.big(usd(to));
+    now.long = 7; say(tab === 'price' ? `${num(m.area)} sq ft of roof at ${usd(p.square)} per square (100 sq ft).` : `Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`); const to = hundred(p.total), from = shown || to * .55, id = roll, t0 = performance.now(); $('#big').textContent = usd(to); shown = to; if (!ms || calm) return stage.big(usd(to));
     const step = t => { if (id !== roll) return; const k = Math.min(1, (t - t0) / ms); stage.big(usd(hundred(from + (to - from) * (1 - Math.pow(1 - k, 4))))); if (k < 1) requestAnimationFrame(step); }; step(t0);
   }
   function dock() {
     const { h, m, sure } = now, T = [['design', 'Design'], ['measure', 'Measurements'], ...(h.many ? [] : [['price', 'Price']])], off = `<button class="go" data-act="book">Book a free roof check</button>`; let left = '', top = '';
     if (!sure) left = `<p class="note left">${h.points && h.many ? `This is the real laser scan of the building${h.year ? `, made in ${h.year}` : ''}.` : h.points ? (WHY[h.test?.why] || WHY.fit)[1].replace('{y}', h.year ? `, made in ${h.year}` : '') : 'There is nothing to measure from yet.'} We'll measure it at a free roof check.</p>`;
     else if (tab === 'design') left = `<div class="left"><p class="cname">${color.name}</p><div class="sw" role="radiogroup" aria-label="Shingle color">${C.colors.map((c, i) => `<button role="radio" aria-label="${c.name}" aria-checked="${c === color}" data-color="${i}" style="--d:${c.tones[0]};--c:${c.tones[1]};--l:${c.tones[2]}"></button>`).join('')}</div></div>`;
-    else if (tab === 'price') { const base = cost(C.shingles[0]).total; left = `<div class="left opts" role="radiogroup" aria-label="Shingle type">${C.shingles.map((s, i) => `<button role="radio" aria-checked="${s === shingle}" data-kind="${i}"><b>${s.name}</b><span>${i ? '+' + usd(hundred(cost(s).total) - hundred(base)) : 'Included'}</span></button>`).join('')}</div>`; }
-    else { top = `<ul class="spec"><li><div><b>${m.pitch < 1 ? 'Flat' : m.pitch + '/12'}</b><small>Main slope</small></div></li>${PARTS.filter(([k]) => m[k] >= 3).map(([k, n]) => `<li><button aria-pressed="false" data-pick="${k}"><b>${num(m[k])} ft</b><small>${n}</small></button></li>`).join('')}</ul>`; left = '<span class="left"></span>'; }
+    else if (tab === 'price') { const base = cost(C.shingles[0]).total; left = `<div class="left opts" role="radiogroup" aria-label="Shingle type">${C.shingles.map((s, i) => `<button role="radio" aria-checked="${s === shingle}" data-kind="${i}"><b>${s.name}</b><span>${i ? '+' + usd(hundred(cost(s).total) - hundred(base)) : 'Included'}</span></button>`).join('')}<button class="more" data-act="lines">See every line</button></div>`; }
+    else { top = `<ul class="spec"><li class="sq"><div><b>${m.sq.toFixed(1)}</b><small>Squares</small></div></li><li><div><b>${m.pitch < 1 ? 'Flat' : m.pitch + '/12'}</b><small>Main slope</small></div></li>${PARTS.filter(([k]) => m[k] >= 3).map(([k, n]) => `<li><button aria-pressed="false" data-pick="${k}"><b>${num(m[k])} ft</b><small>${n}</small></button></li>`).join('')}</ul>`; left = '<span class="left"></span>'; }
     $('#dock').innerHTML = `${top}${left}${sure ? `<div class="tabs" role="tablist">${T.map(([k, n]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${n}</button>`).join('')}</div>` : '<span></span>'}${off}`;
   }
   function layers() { // the price, as the roof coming apart
-    const { m } = now, W = wide.matches, low = innerHeight < 500, R = cost().rows, sum = re => R.filter(r => re.test(r.name)).reduce((a, r) => a + r.cost, 0), L = [[3, /caps/, 'Ridge and hip caps'], [2, /shingles$|Flat roof/, W ? `${shingle.name} shingles` : 'New shingles'], [1, /Starter|Ice/, W ? 'Ice shield, starter and edge' : 'Ice shield and edge']], rest = R.reduce((a, r) => a + r.cost, 0) - L.reduce((a, l) => a + sum(l[1]), 0);
-    stage.layers([...L.map(([k, re, n]) => ({ k, v: sum(re), n })).filter(o => o.v), { k: 0, v: rest, n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 40 : W ? 56 : 46 })));
+    const W = wide.matches, low = innerHeight < 500, R = cost().rows, sum = part => R.filter(r => r.part === part).reduce((a, r) => a + r.cost, 0), L = [[3, 'caps', 'Ridge and hip caps'], [2, 'shingles', W ? `${shingle.name} shingles` : 'New shingles'], [1, 'under', W ? 'Underlayment, ice shield and edge' : 'Underlayment']];
+    stage.layers([...L.map(([k, part, n]) => ({ k, v: sum(part), n })).filter(o => o.v), { k: 0, v: sum('off'), n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 40 : W ? 56 : 46 })));
   }
   function show(t) { const was = tab; if (t === was) return; tab = t; now.pick = null; dock(); if (t === 'price') layers(); stage.view(t === 'measure' ? 'plan' : t === 'price' ? 'layers' : 'hero'); headline(0); room(); $(`[data-tab=${t}]`).focus({ preventScroll: true }); }
+  function lines() { // every line of the price, and where the numbers come from
+    const p = cost(), d = $('#lines'), pct = Math.round((p.factor - 1) * 100), where = Places.called(now.st);
+    d.innerHTML = `<form method="dialog"><h2>${usd(hundred(p.total))}</h2><button aria-label="Close">Close</button></form><p>${num(now.m.area)} sq ft of roof, ${(now.m.sq).toFixed(1)} squares, at ${usd(p.square)} per square.</p><table>${p.rows.map(r => `<tr><th scope="row">${r.name}<small>${r.how}</small></th><td>${usd(r.cost)}</td></tr>`).join('')}</table>
+      <p>Not included: a second old layer adds about ${usd(p.layer)}, and rotten wood is about $80 a sheet. Nobody can see either from the air.</p>
+      ${p.own ? '' : `<p>${where ? `${where} prices run ${pct ? `about ${Math.abs(pct)}% ${pct > 0 ? 'above' : 'below'}` : 'close to'} the US average. ` : ''}These are researched prices, not an offer. Most lines come from an <a href="https://cityofpaola.com/DocumentCenter/View/4160/Adjusters-Estimate-April-Hail-Storm" target="_blank" rel="noopener">April 2026 insurance price list</a>, adjusted for local pay and prices. The totals were checked against <a href="https://roofmarketplace.com/roof-replacement-guide/roof-replacement-cost/" target="_blank" rel="noopener">real bids from the past year</a>.</p>`}`; d.showModal(); d.scrollTop = 0;
+  }
+  $('#lines').addEventListener('click', e => { if (e.target === e.currentTarget) e.target.close(); });
   const mark = (sel, b) => document.querySelectorAll(sel).forEach(x => x.setAttribute('aria-checked', x === b));
   function back() { if (!now) return; const a = now.addr; quiet(); home(); $('#addr').value = a; $('#addr').focus(); $('#addr').select(); }
   $('#where button').addEventListener('click', back);
@@ -75,6 +82,7 @@
     else if (d.color) { color = C.colors[d.color]; mark('[data-color]', b); $('.cname').textContent = color.name; stage.color(color.tones); }
     else if (d.kind) { shingle = C.shingles[d.kind]; mark('[data-kind]', b); layers(); headline(700); }
     else if (d.pick) { now.pick = now.pick === d.pick ? null : d.pick; document.querySelectorAll('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x.dataset.pick === now.pick)); stage.pick(now.pick ? { edge: now.pick } : null); }
+    else if (d.act === 'lines') lines();
     else if (d.act === 'book') { $('#dock').innerHTML = `<form id="book"><input id="b-name" aria-label="Your name" placeholder="Your name" autocomplete="name" required><input type="tel" aria-label="Phone number" placeholder="Phone number" autocomplete="tel" required><button class="go">Ask for a visit</button></form>`; $('#b-name').focus(); room(); }
   });
   $('#dock').addEventListener('keydown', e => { if (e.key === 'Escape' && $('#book')) { dock(); room(); $('[data-act=book]').focus(); return; } if (!/^Arrow(Left|Right)$/.test(e.key) || !e.target.matches('[role=tab],[role=radio]')) return; const role = e.target.getAttribute('role'), L = [...e.target.parentElement.querySelectorAll(`[role=${role}]`)], n = L[(L.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length]; n.focus(); n.click(); e.preventDefault(); });
