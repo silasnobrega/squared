@@ -1,13 +1,14 @@
 /* Roof checks people book, kept in private storage.
    POST /api/book                 a homeowner books. Open to anyone.
-   GET  /api/book?after=CURSOR    the bookings, oldest first, for the CRM. Only on OWN, the address that Vercel asks the owner to sign in for.
+   GET  /api/book?after=CURSOR    the bookings, oldest first, for the CRM. Only on OWN, the address that Vercel asks the owner to sign in for, or to the signed-in CRM on this site.
    GET  /api/book?test=1          the same answer with two made-up bookings. Also only on OWN.
    A booking is never removed when it is read. It is deleted KEEP days after it came in. */
 import { put, get, list, del } from '@vercel/blob';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { OWN, signedIn } from './_db.js';
 
-const OWN = 'squared-git-main-silasnbrga-6370s-projects.vercel.app', KEEP = 180, PAGE = 5, DIR = 'bookings/', LAST = 'last.txt', DAY = 864e5;
+const KEEP = 180, PAGE = 5, DIR = 'bookings/', LAST = 'last.txt', DAY = 864e5;
 const store = { put, get, list, del };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
 const no = (err, status = 400) => json({ err }, status);
@@ -61,7 +62,7 @@ export async function book(req, s = store) {
 /* ---------- the CRM reads ---------- */
 const read = async (s, path) => { const f = await s.get(path, { access: 'private', useCache: false }); return f?.stream ? new Response(f.stream).text() : null; };
 export async function bookings(req, s = store) {
-  if (req.headers.get('host') !== OWN) return no('Not here.', 404);
+  if (req.headers.get('host') !== OWN && !await signedIn(req).catch(() => false)) return no('Not here.', 404);
   const q = new URL(req.url, `https://${OWN}`).searchParams, after = q.get('after') || ''; if (after && !/^\d{13}-[\w-]{1,60}$/.test(after)) return no('That cursor is not one of ours.');
   if (q.get('test')) return json(await madeUp(after));
   try {

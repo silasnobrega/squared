@@ -17,10 +17,11 @@
 
   /* who gets which part of the screen: the giant words up top in a space of their own, and the house below them */
   function room() {
-    const W = innerWidth, H = innerHeight, v = body.dataset.view, big = wide.matches, d = v === 'result' ? $('#dock').offsetHeight : 0, top = ($('#say').offsetHeight ? $('#say').getBoundingClientRect().bottom : 70) + (big ? 20 : 16), side = big ? W * .04 : 14;
+    const W = host.clientWidth, H = host.clientHeight, v = body.dataset.view, big = wide.matches, d = v === 'result' ? $('#dock').offsetHeight : 0, top = ($('#say').offsetHeight ? $('#say').getBoundingClientRect().bottom : 70) + (big ? 20 : 16), side = big ? W * .04 : 14;
     const under = (w, h, y = top) => { const b = { x: W * (1 - w) / 2, y, w: W * w, h: H * h }, t = said.at || ' '; stage.big(null, b); return y + (+stage.cap(t, b) || b.h) * (/[gpqy]/.test(t) ? 1.3 : 1.16) + H * (big ? .022 : .018); }; // where the words end
     const house = (y, end, x = side, w = W - side * 2) => stage.room({ x, y, w, h: Math.max(60, end - y) });
-    if (v === 'start') { const y = under(big ? .8 : .88, big ? .17 : .22, big ? Math.min(96, H * .115) : Math.max(64, H * .1)); house(y, $('#say').getBoundingClientRect().top - (big ? 20 : 14)); }
+    if (v === 'start' && keys && !keys.tight) { const y = under(.86, keys.h * .2 / H, keys.t + 62); house(y - H * .018 + 8, keys.ask - 12); } // the phone's keyboard is up: the same picture, in what is left of the screen
+    else if (v === 'start') { const y = under(big ? .8 : .88, big ? .17 : .22, big ? Math.min(96, H * .115) : Math.max(64, H * .1)); house(y, $('#say').getBoundingClientRect().top - (big ? 20 : 14)); }
     else if (v === 'work') house(H * (big ? .42 : .39), H * .71); // close to where the price will leave it
     else if (now && !now.h.points && !now.sure) under(.9, .17, H * .36);
     else if (tab === 'price') { const y = under(big ? .8 : .9, big ? .12 : .085); big ? house(y, H - (H < 500 ? 64 : 90), W * .17, W * .46) : house(y, H - d - 10, 10, W * .56); }
@@ -30,11 +31,22 @@
   /* nothing is ever cut: a part of the page that leaves is copied where it stood and fades out, while the next one comes in */
   function ghost(el, to = el?.parentElement) {
     if (calm || !el || !el.getClientRects().length || !el.textContent.trim()) return; const r = el.getBoundingClientRect(), s = getComputedStyle(el), g = el.cloneNode(true), I = el.querySelectorAll('input'); g.inert = true; g.removeAttribute('role'); g.removeAttribute('aria-live'); g.setAttribute('aria-hidden', 'true'); g.classList.remove('new');
-    g.querySelectorAll('input').forEach((x, i) => { x.value = I[i].value; }); g.querySelectorAll('[id]').forEach(x => x.removeAttribute('id')); Object.assign(g.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', right: 'auto', bottom: 'auto', margin: 0, transform: 'none', animation: 'none', transition: 'none', pointerEvents: 'none', display: s.display });
+    g.querySelectorAll('input').forEach((x, i) => { x.value = I[i].value; }); g.querySelectorAll('[id]').forEach(x => x.removeAttribute('id')); Object.assign(g.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', right: 'auto', bottom: 'auto', margin: 0, transform: 'none', animation: 'none', transition: 'none', pointerEvents: 'none', translate: 'none', display: s.display });
     to === el.parentElement ? el.after(g) : to.append(g); g.animate({ opacity: [s.opacity, 0] }, { duration: 200, easing: 'ease-out', fill: 'forwards' }).onfinish = () => g.remove();
   }
   function leave(v) { const was = body.dataset.view; if (was === v) return; body.classList.add('live'); if (was === 'start') ghost($('#ask')); else if (was === 'work') ghost($('#work')); else { [...$('#dock').children].forEach(e => ghost(e, body)); ghost($('#where')); } }
-  function view(v) { body.dataset.view = v; body.classList.remove('typing'); $('#work').hidden = v !== 'work'; $('#dock').hidden = $('#where').hidden = v !== 'result'; room(); }
+  /* a phone's keyboard covers the page instead of shrinking it, and may push it up too. visualViewport says what can still be seen: the address box stands on the keyboard, and the rest moves up with it */
+  let keys = null, soon = 0, full = [0, 0];
+  function tidy(quick) {
+    const E = visualViewport, H = host.clientHeight, f = $('#ask'), a = $('#addr'), was = keys, low = f.offsetTop + f.offsetHeight, h = E && E.scale < 1.05 ? Math.min(H, E.height) : H, t = E ? Math.max(0, Math.min(E.offsetTop, H - h)) : 0;
+    const typing = body.dataset.view === 'start' && document.activeElement === a, W = host.clientWidth; if (!typing || full[0] !== W) full = [W, H]; const short = full[1] - H > 120; // some phones do shrink the page
+    keys = typing && low && (H - h > 120 || short) ? { t, h, up: Math.min(0, t + h - 12 - low), ask: 0 } : null; if (keys) { keys.ask = f.offsetTop + keys.up; keys.tight = keys.ask - t < 210; } const few = keys && keys.ask - t < 180; // too little left for a picture, or for the header over a list
+    const S = body.style; body.classList.toggle('keys', !!keys); body.classList.toggle('tight', !!keys?.tight); body.classList.toggle('few', !!few); if (keys) { S.setProperty('--up', keys.up + 'px'); S.setProperty('--top', keys.t + 'px'); S.setProperty('--list', keys.ask - t - (few ? 16 : 62) + 'px'); } else for (const k of ['--up', '--top', '--list']) S.removeProperty(k);
+    if (!quick && (keys && !keys.tight || was && !was.tight) && body.dataset.view === 'start') room();
+  }
+  const later = () => { cancelAnimationFrame(soon); soon = requestAnimationFrame(() => tidy()); };
+  if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, later);
+  function view(v) { body.dataset.view = v; tidy(true); $('#work').hidden = v !== 'work'; $('#dock').hidden = $('#where').hidden = v !== 'result'; room(); }
   function say(t, fine = '') { const e = $('#say'); if (e.textContent === (fine ? t + ' ' + fine : t)) return; ghost(e); e.textContent = t; if (fine) { const s = document.createElement('small'); s.textContent = fine; e.append(' ', s); } e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); }
   const HELLO = ['Price a new roof', 'Type your address to see your house in 3D and what a new roof costs.', "It's free, and you don't have to give your phone number."]; // also in index.html, for the first paint
   const said = { at: '' };
@@ -141,10 +153,9 @@
   }
   $('#ask').addEventListener('submit', e => { e.preventDefault(); go($('#addr').value); });
   $('#addr').addEventListener('input', e => { if (e.detail === 'picked') $('#ask').requestSubmit(); else $('#oops').hidden = true; });
-  const typing = on => { const f = $('#ask'), a = f.getBoundingClientRect().top; if (body.classList.contains('typing') === on) return; body.classList.toggle('typing', on); const d = a - f.getBoundingClientRect().top; if (!calm && a && Math.abs(d) > 1) f.animate({ transform: [`translateY(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.2,.7,.1,1)' }); }; // on a phone the address box glides up above the keyboard
-  $('#addr').addEventListener('focus', () => typing(true)); $('#addr').addEventListener('blur', () => setTimeout(() => document.activeElement !== $('#addr') && typing(false), 120));
+  $('#addr').addEventListener('focus', later); $('#addr').addEventListener('blur', () => setTimeout(later, 60));
   $('#home').addEventListener('click', e => { e.preventDefault(); quiet(); $('#addr').value = ''; home(); });
-  addEventListener('resize', () => { if (body.dataset.view === 'start') words(HELLO[0]); room(); if (tab === 'price' && now) layers(); }); addEventListener('popstate', () => { const a = read(); if (a === at) return; $('#addr').value = a; if (a) go(a); else home(); }); // the browser's back and forward buttons
+  addEventListener('resize', () => { if (body.dataset.view === 'start') words(HELLO[0]); tidy(true); room(); if (tab === 'price' && now) layers(); }); addEventListener('popstate', () => { const a = read(); if (a === at) return; $('#addr').value = a; if (a) go(a); else home(); }); // the browser's back and forward buttons
   const read = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } }, first = read();
   document.fonts.load('600 100px Geist').catch(() => { }).then(() => { if (first) { $('#addr').value = first; go(first); } else home(); });
 })();
