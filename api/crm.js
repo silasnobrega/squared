@@ -6,10 +6,13 @@
    GET  ?op=doc&k=       one document
    POST ?op=set {k,v}    save one. POST ?op=del {k} delete one
    POST ?op=photo        a JPEG. GET ?op=photo&id= shows it. POST ?op=unphoto {id} deletes it
+   POST ?op=run          do what is due on the jobs Squared handles
    POST ?op=out          sign out */
 import { put, get, del } from '@vercel/blob';
 import { randomBytes } from 'node:crypto';
 import { OWN, PUBLIC, local, on, db, change, newPass, trade, signedIn, signOut, json, ours } from './_db.js';
+import { company, rebase, work, store as keep, run, deliver, state } from './_office.js';
+import { mailReady } from './_mail.js';
 
 const KEY = /^(jobs|houses|asked|taken|inbox|company)\/[\w-]{1,80}$/, PIC = /^[a-z0-9]{24}$/, MAX = 1.5e6, PHOTO = 4e6;
 const store = process.env.SQUARED_LOCAL === '1' && !process.env.VERCEL ? (() => { const m = new Map(); return { put: async (p, b) => { m.set(p, Buffer.from(b)); }, get: async p => m.has(p) ? { stream: new Response(m.get(p)).body } : null, del: async p => { m.delete(p); } }; })() : { put, get, del };
@@ -25,7 +28,7 @@ async function handle(req) {
   if (!await signedIn(req)) return json({ err: 'Sign in first.', code: 'signed_out', enter: enterAt(req) }, 401);
   if (post && !ours(req)) return no('That did not come from this site.', 403);
 
-  if (op === 'me') return json({ ok: true, company: (await (await db()).query(`select v from docs where k = 'company/main'`)).rows[0]?.v || null });
+  if (op === 'me') return json({ ok: true, company: (await (await db()).query(`select v from docs where k = 'company/main'`)).rows[0]?.v || null, office: { mail: mailReady(), ran: (await state()).ran || 0 } });
   if (op === 'feed') {
     const since = Math.max(0, Math.floor(+q.get('since')) || 0), r = (await (await db()).query(`select k, v, seq from docs where seq > $1 and (k like 'jobs/%' or k = 'company/main') and ($1 > 0 or v is not null) order by seq limit 300`, [since])).rows;
     return json({ ok: true, rows: r.map(x => [x.k, x.v, +x.seq]), more: r.length === 300 });
@@ -43,12 +46,17 @@ async function handle(req) {
     const id = randomBytes(12).toString('hex'); await store.put(`photos/${id}.jpg`, b, { access: 'private', contentType: 'image/jpeg' }); return json({ ok: true, id });
   }
   const raw = await req.text(); if (raw.length > MAX) return no('That is too big to save.', 413, 'big'); let b; try { b = JSON.parse(raw); } catch { return no('That did not come through.'); }
+  if (op === 'run') return json({ ok: true, did: await run() });
   if (op === 'unphoto') { if (!PIC.test(b?.id || '')) return no('No such photo.'); await store.del(`photos/${b.id}.jpg`); return json({ ok: true }); }
   if (!KEY.test(b?.k || '')) return no('No such thing.', 400, 'bad');
   if (op === 'set' || op === 'del') {
     const v = op === 'set' ? b.v : null; if (op === 'set' && (!v || typeof v !== 'object' || Array.isArray(v))) return no('Nothing to save.', 400, 'bad');
-    const r = await change(c => c.query(`insert into docs (k, v, seq) values ($1, $2, nextval('docs_seq')) on conflict (k) do update set v = excluded.v, seq = excluded.seq, at = now() returning seq`, [b.k, v === null ? null : JSON.stringify(v).replace(/\\u0000/g, '')]));
-    return json({ ok: true, seq: +r.rows[0].seq });
+    let more = 0, did = 0; const seq = await change(async c => {
+      if (v && b.k.startsWith('jobs/')) { const co = await company(c), was = (await c.query('select v from docs where k = $1 for update', [b.k])).rows[0]?.v; more = rebase(was, v, co); did = await work(c, v, co); }
+      return keep(c, b.k, v);
+    });
+    if (did) await deliver().catch(e => console.error('mail', e?.message));
+    return json({ ok: true, seq, ...(more || did ? { v } : {}) }); // v: the job as saved, when that isn't what was sent
   }
   return no('Not here.', 404);
 }

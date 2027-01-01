@@ -7,6 +7,7 @@ import { put, get, list, del } from '@vercel/blob';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { OWN, signedIn } from './_db.js';
+import { intake, deliver, within } from './_office.js';
 
 const KEEP = 180, PAGE = 5, DIR = 'bookings/', LAST = 'last.txt', DAY = 864e5;
 const store = { put, get, list, del };
@@ -51,12 +52,15 @@ export async function book(req, s = store) {
   if (b?.website) return json({ ok: true }); // a box people can't see: only a robot fills it in
   const { ok, err } = check(b); if (err) return no(err);
   if (tooMany(req.headers.get('x-real-ip') || 'unknown')) return no('That was a lot of tries. Please wait ten minutes and try again.', 429);
-  const t = Date.now(), id = 'web_' + (/^[a-z0-9]{12,32}$/.test(b.id) ? b.id : randomBytes(10).toString('hex')), key = `${t}-${id}-${randomBytes(3).toString('hex')}`;
+  let link = ''; const t = Date.now(), id = 'web_' + (/^[a-z0-9]{12,32}$/.test(b.id) ? b.id : randomBytes(10).toString('hex')), key = `${t}-${id}-${randomBytes(3).toString('hex')}`;
   try {
     await s.put(`${DIR}${key}.json`, JSON.stringify({ id, at: new Date(t).toISOString(), ...ok }), { access: 'private', contentType: 'application/json' });
+    /* with the office switched on, the lead is in the CRM before anyone opens it. If that fails or is slow, the CRM brings the booking in later, the way it always has */
+    link = await within(4000, intake({ id, at: new Date(t).toISOString(), ...ok }).catch(e => { console.error('lead not made', e?.code, e?.message); return ''; }), '');
     await s.put(LAST, key, { access: 'private', contentType: 'text/plain', allowOverwrite: true });
   } catch (e) { console.error('booking not saved', e?.name, e?.message); return no('Your request did not go through. Please try again in a minute.', 503); }
-  return json({ ok: true });
+  if (link) await within(3000, deliver().catch(e => console.error('mail', e?.message)));
+  return json({ ok: true, ...(link ? { card: link } : {}) });
 }
 
 /* ---------- the CRM reads ---------- */

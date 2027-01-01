@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Print, direction 2</title>
+<meta name="theme-color" content="#ffffff">
+<link rel="preload" href="../fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="base.css">
+<style>
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{background:#fff;color:#000;touch-action:none;user-select:none;-webkit-user-select:none}#pic{cursor:grab}#pic:active{cursor:grabbing}#pic canvas{image-rendering:pixelated;width:100%;height:100%}#ask button,.book{background:#000;color:#fff}
+.say{position:fixed;z-index:2;top:max(76px,11vh);left:max(28px,env(safe-area-inset-left));width:min(7.6em,90vw);text-wrap:balance;text-shadow:0 0 10px #fff,0 0 10px #fff,0 0 10px #fff,0 0 18px #fff;font-weight:600;font-size:clamp(44px,7.3vw,124px);line-height:.92;letter-spacing:-.06em;opacity:0;transition:opacity .28s;pointer-events:none}.say.on{opacity:1}
+#more{position:fixed;z-index:3;right:28px;top:22px;max-width:25em;text-align:right;font-size:17px;line-height:1.35;pointer-events:none;background:#fff;padding:4px 8px;margin:-4px -8px}#more small{display:block;font-size:14px;color:#55585e;margin-top:2px}
+#nav{position:fixed;z-index:4;left:28px;right:28px;bottom:max(24px,env(safe-area-inset-bottom));display:flex;align-items:end;gap:clamp(18px,2.4vw,36px)}#brand{background:#fff;padding:4px 8px;margin:-4px -8px}#nav button{background:#fff;padding:12px 0;min-height:44px;font-weight:500;color:#6a6d73;position:relative}#nav button[aria-current=true]{color:#000}#nav button[aria-current=true]::after{content:"";position:absolute;left:0;right:0;bottom:6px;height:2px;background:#000}.book{margin-left:auto;display:inline-flex;align-items:center;height:54px;padding:0 28px;font-weight:500}
+#tags b{position:fixed;z-index:2;left:0;top:0;font-weight:500;font-size:15px;background:#fff;padding:1px 6px;white-space:nowrap;opacity:0;transition:opacity .25s;pointer-events:none}
+@media(max-width:600px){.say{left:20px;top:max(66px,9.5vh);font-size:clamp(44px,14.2vw,64px)}#more{left:20px;right:20px;top:auto;bottom:calc(max(18px,env(safe-area-inset-bottom)) + 128px);text-align:left;max-width:none}#nav{left:20px;right:20px;flex-wrap:wrap;justify-content:space-between;gap:0 14px;bottom:max(16px,env(safe-area-inset-bottom))}.book{order:-1;flex:1 0 100%;justify-content:center;margin:0 0 6px}#tags b{font-size:13px}}</style>
+</head>
+<body data-v="load">
+<div id="pic"></div>
+<a id="brand" href="./">Squared</a>
+<div id="tags" aria-hidden="true"></div>
+<main><h1 class="say"></h1><h2 class="say"></h2><h2 class="say"></h2><h2 class="say"></h2><p id="more"></p></main>
+<nav id="nav" aria-label="Your quote"><button>House</button><button>Size</button><button>Slopes</button><button>Price</button><a class="book" href="#">Book a free roof check</a></nav>
+<div id="gate"><p id="wait" role="status"></p><form id="ask"><input name="a" aria-label="Your home address" placeholder="Your home address" autocomplete="street-address" required><button>Show me</button></form></div>
+<script src="../roof.js" defer></script><script src="../prices.js" defer></script><script src="../quote.js" defer></script><script src="../places.js" defer></script><script src="2.js" defer></script>
+</body>
+</html>

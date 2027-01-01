@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 process.env.SQUARED_LOCAL ||= '1';
 const root = new URL('../public', import.meta.url).pathname, TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain' }, api = {};
-for (const n of ['crm', 'card', 'book']) api[n] = await import(`../api/${n}.js`);
+for (const n of ['crm', 'card', 'book', 'office']) api[n] = await import(`../api/${n}.js`);
 export const server = createServer(async (q, r) => {
   try {
     const u = new URL(q.url, 'http://x'), fn = u.pathname.match(/^\/api\/(\w+)$/)?.[1];

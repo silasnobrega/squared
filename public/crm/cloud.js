@@ -29,7 +29,7 @@
     collection: c => ({ onSnapshot(f) { const s = cols.get(c) || cols.set(c, new Set()).get(c); s.add(f); if (first) setTimeout(() => s.has(f) && tellCol(c, f), 0); poll(); return () => s.delete(f); } }),
     doc: k => ({
       async get() { return snap(last(k), (await api('doc&k=' + encodeURIComponent(k))).v); },
-      async set(v) { const r = await api('set', { k, v }); if (live(k)) put(k, copy(v), r.seq); },
+      async set(v) { const r = await api('set', { k, v }); if (live(k)) put(k, copy(r.v || v), r.seq); if (r.v) setTimeout(() => cols.get(k.split('/')[0])?.forEach(f => tellCol(k.split('/')[0], f)), 60); }, /* r.v: the server added something, such as a visit time the homeowner picked */
       async delete() { const r = await api('del', { k }); if (live(k)) put(k, null, r.seq); },
       onSnapshot(f) {
         if (live(k)) { const s = docs.get(k) || docs.set(k, new Set()).get(k); s.add(f); if (first) setTimeout(() => s.has(f) && tellDoc(k, f), 0); poll(); return () => s.delete(f); }
@@ -37,6 +37,7 @@
       },
     }),
   };
+  window.officeRun = () => api('run', {});
   const box = new Map(), memory = { doc: k => ({ get: async () => snap(last(k), box.get(k)), set: async v => void box.set(k, copy(v)), delete: async () => void box.delete(k), onSnapshot(f) { f(snap(last(k), box.get(k))); return () => { }; } }), collection: () => ({ onSnapshot: () => () => { } }) };
 
   const downloads = { async save({ filename, data }) { const u = URL.createObjectURL(new Blob([data])), a = document.createElement('a'); a.href = u; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); } };
@@ -60,5 +61,5 @@
 
   const run = () => ['desk', 'kit', 'motion', 'own', 'inbox', 'homes', 'places', 'card', 'app'].forEach(n => { const s = document.createElement('script'); s.src = `/crm/${n}.js`; s.async = n === 'own'; document.body.append(s); });
   if (SITE === 'demo') return run();
-  api('me').then(d => { if (location.search) history.replaceState(null, '', '/crm/'); window.COMPANY = d.company; run(); }, e => { if (e.code !== 'signed_out') gate(e.code === 'off' ? 'off' : 'net'); });
+  api('me').then(d => { if (location.search) history.replaceState(null, '', '/crm/'); window.COMPANY = d.company; window.OFFICE = d.office || {}; run(); }, e => { if (e.code !== 'signed_out') gate(e.code === 'off' ? 'off' : 'net'); });
 })();
