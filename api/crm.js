@@ -37,7 +37,7 @@ async function handle(req) {
   if (op === 'doc' && !post) { const k = q.get('k') || ''; if (!KEY.test(k)) return no('No such thing.', 400, 'bad'); return json({ ok: true, v: (await (await db()).query('select v from docs where k = $1', [k])).rows[0]?.v ?? null }); }
   if (!post) return no('Not here.', 404);
 
-  if (op === 'out') return json({ ok: true }, 200, { 'set-cookie': await signOut(req) });
+  if (op === 'out') return json({ ok: true }, 200, { 'set-cookie': await signOut(req), 'clear-site-data': '"cache"' });
   if (op === 'photo') {
     const b = Buffer.from(await req.arrayBuffer()); if (b.length > PHOTO) return no('That photo is too big.', 413); if (b.length < 100 || b[0] !== 0xff || b[1] !== 0xd8) return no('That is not a photo.');
     const id = randomBytes(12).toString('hex'); await store.put(`photos/${id}.jpg`, b, { access: 'private', contentType: 'image/jpeg' }); return json({ ok: true, id });
