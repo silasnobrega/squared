@@ -79,7 +79,10 @@ def index():
     return I
 def find(addr): return geo.find(index(),addr)
 def house(addr,p):
-    I=index()
+    t0=time.time(); ms={}; I=index(); ms['index']=round(1000*(time.time()-t0))
+    def timed(k,f,*a):
+        try: return f(*a)
+        finally: ms[k]=round(1000*(time.time()-t0)) # when each part was done
     names=lidar.areas(*p)[:5]
     def scan(n):
         try: A=lidar.points(n,*p,50)
@@ -87,7 +90,7 @@ def house(addr,p):
         return (n,A) if len(A)>3000 else None
     P=ThreadPoolExecutor(5)
     try:
-        b,r=P.submit(geo.buildings,I,*p),P.submit(geo.roads,I,*p); S=[P.submit(scan,n) for n in names[:2]]; k=0; first=None; busy=False
+        b,r=P.submit(timed,'buildings',geo.buildings,I,*p),P.submit(timed,'roads',geo.roads,I,*p); S=[P.submit(timed,f'scan{i}',scan,n) for i,n in enumerate(names[:2])]; k=0; first=None; busy=False
         while k<len(names) and not first: # newest scan that really has the house in it
             if k>=len(S): S.append(P.submit(scan,names[k]))
             first=S[k].result(); k+=1
@@ -106,7 +109,7 @@ def house(addr,p):
         def more(): # the next one confirms it, if it is here by the time the roof is done
             try: return S[k].result(timeout=2.5) if k<len(S) else None
             except Exception: return None
-        return shape(addr,p,b.result(),r.result(),*(first or ('',None)),more)
+        R=r.result(); ms['ready']=round(1000*(time.time()-t0)); o=shape(addr,p,b.result(),R,*(first or ('',None)),more); ms['done']=round(1000*(time.time()-t0)); o['ms']=ms; return o
     finally: P.shutdown(wait=False,cancel_futures=True)
 if __name__=='__main__':
     a=' '.join(sys.argv[1:]); p,e=find(a); print(json.dumps(house(a,p) if p else dict(err=e),separators=(',',':')))

@@ -30,6 +30,8 @@ bad = 0
 for n, (name, blocks) in enumerate(HOMES.items()):
     R = np.random.default_rng(n); U = unary_union([b.poly() for b in blocks]); m = 26000; x, y = R.uniform(-70, 120, m), R.uniform(-80, 110, m)
     top = fit.top(blocks, x, y)[0]; on = top > 0; z = np.where(on, top, .02 * y) + R.normal(0, .07, m); t = np.radians(17)
+    W = U.buffer(-1.5, join_style=2).exterior; wall = [W.interpolate(d).coords[0] for d in R.uniform(0, W.length, int(W.length * .5))]; wx, wy = np.array(wall).T  # the laser also hits the walls under the eaves
+    wz = R.uniform(1, np.maximum(3, fit.top(blocks, wx, wy)[0] - 1.5)); x, y, z, on = np.r_[x, wx], np.r_[y, wy], np.r_[z, wz], np.r_[on, np.ones(len(wx), bool)]; m = len(x)
     A = np.c_[x, y, z, np.where(on, 1, 2), np.ones(m), np.ones(m)]; A[:, 0] -= 25; A[:, 1] -= 15; A[:, :2] = np.c_[A[:, 0] * np.cos(t) - A[:, 1] * np.sin(t), A[:, 0] * np.sin(t) + A[:, 1] * np.cos(t)]
     kx = (111412.84 * np.cos(np.radians(40)) - 93.5 * np.cos(np.radians(120))) * fit.FT; ky = (111132.95 - 559.82 * np.cos(np.radians(80))) * fit.FT
     from shapely.affinity import translate, affine_transform

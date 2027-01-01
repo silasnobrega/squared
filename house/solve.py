@@ -1,10 +1,11 @@
 """Second pass over a fitted roof. One number, the cost, says how badly a set of blocks disagrees with the scan and the outline:
 every roof point off the surface, every piece of ground under it, and every foot of outline missed or overrun. Blocks are added, dropped, moved and re-pitched until the cost stops falling."""
-import numpy as np, math, time, shapely
+import numpy as np, math, shapely
 from shapely import contains_xy
 from shapely.affinity import translate
 from fit import Block,comps
 import rules
+WORK=40000,20000,13000 # how many tries the free fit, the first strict fit and each looser one may take: a count and not a clock, so that a busy machine gives the same roof
 OVER=1.2 # most eaves hang about this far past the wall
 def shift(poly,x,y,w,gx,gy,far=10):
     "Map outlines are traced from photos that can sit several feet off the scan. Slide this one to where the roof points are."
@@ -34,7 +35,7 @@ class Scene:
         """x y z w: roof points and how much each is worth. lx ly lz: ground and low things, which a roof can't cover."""
         s.n=len(x); b=poly.bounds; q=1.5; gx,gy=np.meshgrid(np.arange(b[0]-9,b[2]+9,q),np.arange(b[1]-9,b[3]+9,q)); gx,gy=gx.ravel(),gy.ravel(); far=~contains_xy(poly.buffer(2.2),gx,gy); inn=contains_xy(poly.buffer(-.8),gx,gy); k=far|inn; gx,gy,far=gx[k],gy[k],far[k]
         s.x=np.r_[x,lx,gx]; s.y=np.r_[y,ly,gy]; s.z=np.r_[z,lz,np.zeros(len(gx))]; c=q*q*dens; s.w=w; s.m=s.n+len(lx); s.lw=.8
-        s.cov=np.where(far,.45*c,0); s.unc=np.where(far,0,.3*c).sum(); s.cov-=np.where(far,0,.3*c); s.each=max(5,24*dens**.5,30*dens); s.poly=poly; s.dens=dens; s.least=least; s.f={}; s.end=time.time()+3; s.rule=rules.Rules(poly,s.each); s.strict=0.
+        s.cov=np.where(far,.45*c,0); s.unc=np.where(far,0,.3*c).sum(); s.cov-=np.where(far,0,.3*c); s.each=max(5,24*dens**.5,30*dens); s.poly=poly; s.dens=dens; s.least=least; s.f={}; s.left=WORK[0]; s.rule=rules.Rules(poly,s.each); s.strict=0.
     def turned(s,a):
         if a not in s.f: c,t=math.cos(a),math.sin(a); s.f[a]=(s.x*c+s.y*t,s.y*c-s.x*t) if a else (s.x,s.y)
         return s.f[a]
@@ -43,7 +44,16 @@ class Scene:
         for ax,k,h in b.P: np.minimum(z,k*u[ax]+h,out=z)
         z[~((u[0]>=r[0])&(u[0]<=r[2])&(u[1]>=r[1])&(u[1]<=r[3]))]=-99; return z
     def cost(s,t):
-        n,m=s.n,s.m; e=(s.z[:n]-t[:n])**2; up=s.w*1.05*e/(e+.2); h=t[n:m]; low=(h>s.z[n:m]+2.5)&(h>0); g=t[m:]>-50; return float(up.sum()+s.lw*low.sum()+s.unc+(s.cov*g).sum())
+        s.left-=1; n,m=s.n,s.m; e=(s.z[:n]-t[:n])**2; up=s.w*1.05*e/(e+.2); h=t[n:m]; low=(h>s.z[n:m]+2.5)&(h>0); g=t[m:]>-50; return float(up.sum()+s.lw*low.sum()+s.unc+(s.cov*g).sum())
+    def costs(s,C,R):
+        "cost of R with each block of C added. All of C has the same axes."
+        u,v=s.turned(C[0].a); n,m=s.n,s.m; w=max(len(b.P) for b in C); K=np.full((w,3,len(C)),0.); K[:,2]=1e9
+        for i,b in enumerate(C):
+            for j,(ax,k,h) in enumerate(b.P): K[j,ax,i]=k; K[j,2,i]=h
+        z=None
+        for kx,ky,h in K: q=kx[:,None]*u+ky[:,None]*v+h[:,None]; z=q if z is None else np.minimum(z,q,out=z)
+        r=np.array([b.r for b in C]).T[:,:,None]; z[~((u>=r[0])&(u<=r[2])&(v>=r[1])&(v<=r[3]))]=-99; np.maximum(z,R,out=z); s.left-=len(C)
+        e=s.z[:n]-z[:,:n]; e*=e; e/=e+.2; h=z[:,n:m]; return 1.05*(e@s.w)+s.lw*((h>s.z[n:m]+2.5)&(h>0)).sum(1)+s.unc+(z[:,m:]>-50)@s.cov
     def law(s,L,room=1e9): return s.strict*s.rule.cost(L,room/s.strict) if s.strict else 0.
     def tax(s,L): return sum(s.each*(1+.22*max(0,len(b.P)-2)) for b in L)+sum(2*s.each for b in L if min(b.r[2]-b.r[0],b.r[3]-b.r[1])<4.6)
 def rest(M,i): return np.delete(M,i,0).max(0) if len(M)>1 else np.full(M.shape[1],-99.)
@@ -161,7 +171,7 @@ def polish(S,L,rounds=6):
     M=np.array([S.row(b) for b in L]); now=S.cost(M.max(0))+S.tax(L)+S.law(L)
     for n in range(rounds):
         was=now; fine=n>0
-        if time.time()>S.end: break
+        if S.left<0: break
         for i in range(len(L)):
             R=rest(M,i); others=S.tax(L[:i]+L[i+1:])
             def go(c):
@@ -173,7 +183,11 @@ def polish(S,L,rounds=6):
             go(refit(S,L[i],R,M[i]))
             for _ in range(2):
                 hit=False
-                for c in list(moves(L[i],fine)): hit=go(c) or hit
+                C=list(moves(L[i],fine)); V=S.costs(C,R)+[S.tax([c]) for c in C]+others
+                for k in V.argsort(kind='stable'): # best first, so the slower roof rules are asked about few of them
+                    if V[k]>=now-.02: break
+                    v=V[k]+S.law(L[:i]+[C[k]]+L[i+1:],now-V[k])
+                    if v<now-.02: now=v; L[i]=C[k]; M[i]=S.row(C[k]); hit=True
                 if not hit: break
             go(refit(S,L[i],R,M[i]))
             for f in(rules.even,rules.lineup,rules.buried) if S.strict else():
@@ -189,7 +203,7 @@ def grow(S,L,pool,g0,turns,most=10):
     "Keep adding whichever block lowers the cost most."
     L=[b.copy() for b in L]; rows=[S.row(b) for b in pool]; now=1e18
     if L: L,now=polish(S,L,2)
-    while len(L)<most and time.time()<S.end:
+    while len(L)<most and S.left>0:
         t=np.array([S.row(b) for b in L]).max(0) if L else np.full(len(S.x),-99.); now=S.cost(t)+S.tax(L)
         full=np.array([S.row(b) for b in L]) if L else None; C=[(S.cost(np.maximum(t,z))+S.tax([b]),n,[*L,b]) for n,(b,z) in enumerate(zip(pool,rows))]; tl=S.tax(L); C=[(v+tl,n,T) for v,n,T in C]
         for a in turns:
@@ -223,7 +237,7 @@ def grow(S,L,pool,g0,turns,most=10):
 def merge(S,L,now):
     "Two roofs on one ridge line are usually one roof."
     again=True
-    while again and len(L)>1 and time.time()<S.end:
+    while again and len(L)>1 and S.left>0:
         again=False
         for i in range(len(L)):
             for j in range(len(L)):
@@ -260,9 +274,9 @@ def lift(F):
                 if np.median(z)>6.5 or max(float(b.z(*b.at(*((e-d*1.,m) if ax==0 else (m,e-d*1.)))).max()),0)<=float(z.max())+.05: break
                 b.r[side]-=d*.5
 def eaves(F,keep):
-    """Put every open edge where the scan changes from roof to ground: the line that leaves the fewest roof points outside and takes the fewest ground points in. Edges in one line, and the two eaves of one gable, move together."""
+    """Put every open edge where the scan changes from roof to ground: the line that leaves the fewest roof points outside and takes the fewest ground points in. Edges in one line, and the two eaves of one gable, move together. Only real ground counts: the laser also hits the walls under the eaves, and those hits would stop the roof at the wall."""
     from fit import top
-    L=F['blocks']; x,y,z=F['x'][keep],F['y'][keep],F['z'][keep]; n=contains_xy(F['outline'].buffer(3),x,y); x,y,z=x[n],y[n],z[n]; lx,ly,lz,_=F['low']; share=float(keep.mean()); S=np.arange(-3,4.01,.1)
+    L=F['blocks']; x,y,z=F['x'][keep],F['y'][keep],F['z'][keep]; n=contains_xy(F['outline'].buffer(3),x,y); x,y,z=x[n],y[n],z[n]; lx,ly,lz,gr=F['low']; lx,ly,lz=lx[gr],ly[gr],lz[gr]; share=float(keep.mean()); S=np.arange(-3,4.01,.1)
     def other(b,x,y): rest=[o for o in L if o is not b]; return top(rest,x,y)[0] if rest else np.full(len(x),-99.)
     sides=[(i,s) for i in range(len(L)) for s in range(4)]; boss={t:t for t in sides}
     def root(t):
@@ -330,13 +344,13 @@ def solve(F,poly,keep=None,log=None):
     for b in old: pool+=fits(S,b.a,b.r)
     runs=[]
     if old: runs.append(polish(S,[b.copy() for b in old])); runs.append(grow(S,runs[0][0],pool,F['g0'],turns))
-    runs.append(grow(S,[],pool,F['g0'],turns)); runs.sort(key=lambda t:t[1]); L,end=merge(S,*polish(S,runs[0][0],8)); judge=lambda L: check(dict(F,blocks=[b.block() for b in L],outline=out),seen); free=judge(L); was=L; S.end=time.time()+1.5
+    runs.append(grow(S,[],pool,F['g0'],turns)); runs.sort(key=lambda t:t[1]); L,end=merge(S,*polish(S,runs[0][0],8)); judge=lambda L: check(dict(F,blocks=[b.block() for b in L],outline=out),seen); free=judge(L); was=L; S.left=WORK[1]
     for S.strict in(1.,.5,.25): # now hold it to how roofs are built, and only loosen that if the scan plainly disagrees
         T=[]
         for start in(was,runs[1][0]) if len(runs)>1 and runs[1][1]<runs[0][1]+2*S.each else (was,): T.append(merge(S,*polish(S,[b.copy() for b in start],8)))
         L,end=min(T,key=lambda t:t[1])
         q=judge(L)
         if q['hit']>=free['hit']-.035 and q['patch']<=max(50,free['patch']+20): break
-        S.end=time.time()+1
+        S.left=WORK[2]
     if log is not None: log.update(costs=[round(r[1],1) for r in runs]+[round(end,1)],shift=(u,v))
     L.sort(key=lambda b:-b.area()); F['blocks']=[b.block() for b in L]; F['outline']=out; F['moved']=(u,v); F['cost']=end; F['scene']=S; lift(F); eaves(F,keep if keep is not None else np.ones(len(x),bool)); return F
