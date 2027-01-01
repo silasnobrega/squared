@@ -6,12 +6,14 @@ import geo,lidar,fit,solve,emit,ov,idx
 from shapely.geometry import Point
 HERE=os.path.dirname(os.path.abspath(__file__))+'/'; TMP='/tmp/house-index.json'
 def target(p,B):
+    "The building an address point belongs to, and whether that is clear. A point in the yard between two houses could mean either."
     L=[]
     for b in B:
         g=fit.local(b['geometry'],*p); d=g.distance(Point(0,0))
         if g.geom_type=='MultiPolygon': g=max(g.geoms,key=lambda q:q.area)
-        if g.area>350 and d<130: L.append((d-min(g.area,2500)*.012,g))
-    return min(L,key=lambda t:t[0])[1] if L else None
+        if g.area>350 and d<130: L.append((d-min(g.area,2500)*.012,d,g))
+    if not L: return None,False
+    L.sort(key=lambda t:t[0]); _,d,g=L[0]; return g,d<=3 or not any(e<d*1.35+12 and h.area>.5*g.area for _,e,h in L[1:])
 def street(p,R,addr):
     q=geo.parse(addr); L=[(fit.local(r['line'],*p),r) for r in R if r['cls'] not in('footway','path','steps','cycleway','service','track','motorway')]; L=[(g.distance(Point(0,0)),g,r) for g,r in L]
     m=[t for t in L if q and t[2]['name'] and (q['street']+' ').startswith(t[2]['name']+' ') and t[0]<400]; L=m or L
@@ -28,12 +30,32 @@ def roof(A,g):
         if best is None or (q['pass'],q['hit'])>(best[1]['pass'],best[1]['hit']): best=F,q
         if q['pass'] or g.area>4600: break # big buildings get no price, so no second try
     return best or (None,{'pass':False})
-def shape(addr,p,B,R,name,A):
-    g=target(p,B)
+def sane(F):
+    "Heights and pitches a house can have, looking along the roof's own edge."
+    U=emit.unary_union([b.poly() for b in F['blocks']]).buffer(-.4); R=max(emit.polys(U),key=lambda g:g.area).exterior; P=np.array([R.interpolate(t,True).coords[0] for t in np.linspace(0,1,80)]); z=fit.top(F['blocks'],P[:,0],P[:,1])[0]
+    return bool(6<np.median(z)<60 and (z<3).mean()<.15 and max(math.hypot(p[0],p[1]) for b in F['blocks'][:1] for p in b.P)<2.2)
+def shape(addr,p,B,R,name,A,more=None):
+    """more: an older scan of the same spot, as (name, points), or a function that gives one or None. It confirms the roof, or stands in for a newer scan that is too thin."""
+    g,clear=target(p,B)
     if g is None: return dict(err='No building is mapped at that address.')
-    F,test=roof(A,g) if A is not None and len(A)>500 else (None,{'pass':False}); good=test['pass']
+    F,test=roof(A,g) if A is not None and len(A)>500 else (None,{'pass':False}); why='' if A is not None else 'scan'
+    if g.area<=4600:
+        old=more() if callable(more) else more
+        if old and F and test['pass']:
+            v=solve.again(F,old[1])
+            if v is not None:
+                test.update(again=round(v,2),against=lidar.year(old[0]))
+                if v<.55 and lidar.year(old[0])>=2013: test['pass']=False; why='scans' # the two flights show different roofs
+        elif old and not test['pass'] and lidar.year(old[0])>=2012:
+            F2,t2=roof(old[1],g)
+            if t2['pass']: F,test,name,A=F2,t2,*old
+    if F and test['pass'] and not sane(F): test['pass']=False
+    if not clear: test['pass']=False; why='which'
+    good=test['pass']
     spec=emit.build(F,g,street(p,R,addr),dict(rough=not F,A=A,turn=int(os.environ.get('TURN',0)))); area=sum(tri(f['pts']) for f in spec['real']['facets'])
-    points=spec.pop('scan',None)
+    points=spec.pop('scan',None); test['leaks']=spec.pop('leaks')
+    if test['leaks']>.01: good=test['pass']=False
+    if not good: test['why']=why or 'fit'
     return dict(spec=spec,points=points,how='measured' if good else 'rough',test=test,year=lidar.year(name) if name else 0,sq=round(area/100,1),scan=name,many=int(g.area>4600))
 def tri(P):
     v=[0,0,0]
@@ -56,13 +78,22 @@ def index():
 def find(addr): return geo.find(index(),addr)
 def house(addr,p):
     I=index()
-    def scan():
-        for n in lidar.areas(*p)[:4]:
-            try: A=lidar.points(n,*p,50)
-            except Exception: continue
-            if len(A)>3000: return n,A
-        return '',None
-    with ThreadPoolExecutor(3) as P: b,r,s=P.submit(geo.buildings,I,*p),P.submit(geo.roads,I,*p),P.submit(scan); B,R,(name,A)=b.result(),r.result(),s.result()
-    return shape(addr,p,B,R,name,A)
+    names=lidar.areas(*p)[:5]
+    def scan(n):
+        try: A=lidar.points(n,*p,50)
+        except Exception: return None
+        return (n,A) if len(A)>3000 else None
+    P=ThreadPoolExecutor(5)
+    try:
+        b,r=P.submit(geo.buildings,I,*p),P.submit(geo.roads,I,*p); S=[P.submit(scan,n) for n in names[:2]]; k=0; first=None
+        while k<len(names) and not first: # newest scan that really has the house in it
+            if k>=len(S): S.append(P.submit(scan,names[k]))
+            first=S[k].result(); k+=1
+        if k<len(names) and k>=len(S): S.append(P.submit(scan,names[k]))
+        def more(): # the next one confirms it, if it is here by the time the roof is done
+            try: return S[k].result(timeout=2.5) if k<len(S) else None
+            except Exception: return None
+        return shape(addr,p,b.result(),r.result(),*(first or ('',None)),more)
+    finally: P.shutdown(wait=False,cancel_futures=True)
 if __name__=='__main__':
     a=' '.join(sys.argv[1:]); p,e=find(a); print(json.dumps(house(a,p) if p else dict(err=e),separators=(',',':')))
