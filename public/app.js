@@ -71,10 +71,16 @@
   function lines() { // every line of the price, and where the numbers come from
     const p = cost(), d = $('#lines'), pct = Math.round((p.factor - 1) * 100), where = Places.called(now.st);
     d.innerHTML = `<form method="dialog"><h2>${usd(hundred(p.total))}</h2><button aria-label="Close">Close</button></form><p>${num(now.m.area)} sq ft of roof, ${(now.m.sq).toFixed(1)} squares, at ${usd(p.square)} per square. ${FINE}</p><table>${p.rows.map(r => `<tr><th scope="row">${r.name}<small>${r.how}</small></th><td>${usd(r.cost)}</td></tr>`).join('')}</table>
+      <p class="keep"><button data-do="share">Share this quote</button><button data-do="print">Print it</button></p>
+      <div class="paper"><h3>Measurements</h3><p>${esc(now.addr)}${now.h.year ? `. Measured from a ${now.h.year} laser scan from the air` : ''}. Main slope ${now.m.pitch < 1 ? 'flat' : now.m.pitch + '/12'}. ${PARTS.filter(([k]) => now.m[k] >= 3).map(([k, n]) => `${n} ${num(now.m[k])} ft`).join(', ')}.</p></div>
       <p>Not included: a second old layer adds about ${usd(p.layer)}, and rotten wood is about $80 a sheet. Nobody can see either from the air.</p>
       ${p.own ? '' : `<p>${where ? `${where} prices run ${pct ? `about ${Math.abs(pct)}% ${pct > 0 ? 'above' : 'below'}` : 'close to'} the US average. ` : ''}These are researched prices, not an offer. Most lines come from an <a href="https://cityofpaola.com/DocumentCenter/View/4160/Adjusters-Estimate-April-Hail-Storm" target="_blank" rel="noopener">April 2026 insurance price list</a>, adjusted for local pay and prices. The totals were checked against <a href="https://roofmarketplace.com/roof-replacement-guide/roof-replacement-cost/" target="_blank" rel="noopener">real bids from the past year</a>.</p>`}`; d.showModal(); d.scrollTop = 0;
   }
-  $('#lines').addEventListener('click', e => { if (e.target === e.currentTarget) e.target.close(); });
+  $('#lines').addEventListener('click', async e => {
+    if (e.target === e.currentTarget) return e.target.close(); const b = e.target.closest('[data-do]'); if (!b) return; if (b.dataset.do === 'print') return print();
+    if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: document.title, url: location.href }).catch(() => { });
+    try { await navigator.clipboard.writeText(location.href); b.textContent = 'Link copied'; } catch { b.textContent = 'Copy the address bar to share'; }
+  });
   const mark = (sel, b) => document.querySelectorAll(sel).forEach(x => x.setAttribute('aria-checked', x === b));
   function back() { if (!now) return; const a = now.addr; quiet(); home(); $('#addr').value = a; $('#addr').focus(); $('#addr').select(); }
   $('#where button').addEventListener('click', back);
