@@ -5,7 +5,7 @@
   /* spec: {kind:'gable'|'hip', L, W, p, stories, wing:{cx,w,d}, garage:{g,w}, pipes, vents} */
   /* a real house: its slopes, edges and walls arrive measured instead of worked out from length, width and pitch */
   function real(spec) {
-    const q = spec.real, facets = q.facets.map(f => ({ ...f, area: area(f.pts) })), edges = q.edges.map(e => ({ ...e, len: dist(e.a, e.b) }));
+    const q = spec.real, facets = q.facets.map(f => ({ ...f, area: f.area ?? area(f.pts) })), edges = q.edges.map(e => ({ ...e, len: dist(e.a, e.b) }));
     facets.forEach(f => { f.n = normal(f.pts); if (f.n[2] < 0) f.n = f.n.map(x => -x); });
     return { spec, facets, edges, walls: [], pipes: [], vents: [], dish: null, chimney: null, wall: q.wall, box: [spec.L, spec.W, q.rise, 0] };
   }

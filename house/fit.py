@@ -173,8 +173,9 @@ def blocks_in(x,y,z,gx,gy,flat,P2,dens,least,g0,wide):
             left&=~mm
     blocks=[]; used=set(); free=np.ones(len(x),bool)
     def rects(i): a=span(x[i],wide); b=span(y[i],wide); return [a[0]-.4,b[0]-.4,a[1]+.4,b[1]+.4]
-    import time; stop=time.time()+4
-    while len(blocks)<16 and time.time()<stop: # the biggest pair of slopes that meet at a ridge, over and over
+    for _ in range(60):
+        if len(blocks)>=16: break
+        # the biggest pair of slopes that meet at a ridge, over and over
         best=None
         for a in range(len(planes)):
             for b in range(len(planes)):

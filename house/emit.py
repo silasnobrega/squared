@@ -76,9 +76,14 @@ def facets(bl):
                 c=Polygon(h[0]).centroid; B=full.bounds
                 for w in(box(B[0]-1,B[1]-1,c.x,B[3]+1),box(c.x,B[1]-1,B[2]+1,B[3]+1)):
                     F2=polys(full.intersection(w))
-                    for q in polys(g.intersection(w)):
-                        f=[v for v in F2 if v.intersection(q).area>.5*q.area]
-                        if q.area>.3: todo.append((q,f[0] if f else q))
+                    Q=[q for q in polys(g.intersection(w)) if q.area>.3]; had=set()
+                    for q in sorted(Q,key=lambda q:-q.area):
+                        f=[n for n,v in enumerate(F2) if v.intersection(q).area>.5*q.area]
+                        if f and f[0] not in had: # two pieces can share one underside: the bigger takes it, less the other piece, so no roof is counted twice
+                            had.add(f[0]); o=[v for v in Q if v is not q and v.intersection(F2[f[0]]).area>.5*v.area]; m=F2[f[0]]
+                            if o: m=max(polys(m.difference(unary_union(o))),key=lambda v:v.intersection(q).area,default=q)
+                            todo.append((q,m if m.intersection(q).area>.98*q.area else q))
+                        else: todo.append((q,q))
             else: out.append(dict(b=i,p=p,g=g,full=full))
     return out
 def inset(r):
@@ -131,7 +136,7 @@ def build(F,poly,road,info):
     z=lambda p,x,y:p[0]*x+p[1]*y+p[2]; side={(0,1):'front',(0,-1):'back',(1,0):'left',(-1,0):'right'}; out=[]; names={}
     for n,f in enumerate(fs):
         p=f['p']; s=math.hypot(p[0],p[1]); pd=p if not bl[f['b']].a or s<.05 else ((p[0],0) if abs(p[0])>abs(p[1]) else (0,p[1])); d=side.get((int(np.sign(pd[0])) if abs(pd[0])>.03 else 0,int(np.sign(pd[1])) if abs(pd[1])>.03 else 0),'flat'); b=bl[f['b']]; f['id']='s%d'%n; who='House' if b is main else 'Roof %d'%(f['b']+1)
-        out.append(dict(id=f['id'],name=f'{who}, {d}',pts=[[r2(x),r2(y),r2(z(p,x,y)-wall)] for x,y in f['full'].exterior.coords[:-1]],group='main' if b is main else 'b%d'%f['b'],pitch=r1(s*12)))
+        out.append(dict(id=f['id'],name=f'{who}, {d}',pts=[[r2(x),r2(y),r2(z(p,x,y)-wall)] for x,y in f['full'].exterior.coords[:-1]],group='main' if b is main else 'b%d'%f['b'],pitch=r1(s*12),area=r1(f['g'].area*math.sqrt(1+p[0]**2+p[1]**2)))) # area: what shows from above. pts also runs on under higher eaves, which roof reports leave out
     edges=[]
     for n,f in enumerate(fs):
         C=list(f['g'].exterior.coords); ccw=f['g'].exterior.is_ccw
