@@ -21,7 +21,7 @@
   function view(v) { body.dataset.view = v; body.classList.remove('typing'); $('#work').hidden = v !== 'work'; $('#dock').hidden = $('#where').hidden = v !== 'result'; room(); }
   function say(t, fine = '') { const e = $('#say'); if (e.textContent === (fine ? t + ' ' + fine : t)) return; e.textContent = t; if (fine) { const s = document.createElement('small'); s.textContent = fine; e.append(' ', s); } e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); }
   function words(t) { $('#big').textContent = t; stage.big(t); }
-  const clean = () => { roll++; if ($('#lines').open) $('#lines').close(); $('#dock').innerHTML = ''; };
+  const clean = () => { roll++; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#dock').innerHTML = ''; };
   const quiet = () => { if (location.hash) history.pushState(null, '', location.pathname); };
   async function home(msg) { const me = ++turn; now = null; at = ''; tab = 'design'; shingle = C.shingles[0]; color = C.colors[0]; stage.color(color.tones, true); clean(); say('Type your address. Get your price.'); view('start'); words('See your roof'); const o = $('#oops'); o.hidden = !msg; o.textContent = msg || ''; if (/try again/i.test(msg || '') && $('#addr').value) { const b = document.createElement('button'); b.textContent = 'Try again'; b.onclick = () => $('#ask').requestSubmit(); o.append(b); } document.title = `${C.name}: see your roof, get your price`; const d = await sample; if (me === turn && d) { stage.show(d.spec, d.points, true); words('See your roof'); } }
 
@@ -34,7 +34,7 @@
       const { at: spot } = await ask({ find: addr }); if (me !== turn) return; tell('Reading the laser scan', line);
       const [h, st] = await Promise.all([ask({ house: addr, at: spot.join() }), Places.state(addr, spot).catch(() => '')]); if (me !== turn) return; clearTimeout(late); clearTimeout(later);
       const g = Roof.build(h.spec); h.spec.real.facets.forEach((f, i) => { f.area = g.facets[i].area; }); if (h.points) tell(`${num(h.points.seen)} laser points`, h.year ? `Your lot, scanned from the air in ${h.year}` : 'Your lot, scanned from the air'); else tell('Drawing your house');
-      const sure = h.how === 'measured'; now = { addr, st, h, g, sure, m: Quote.measure(g), pick: null }; tab = 'design'; const done = stage.show(h.spec, h.points, false, !sure);
+      const sure = h.how === 'measured'; now = { addr, spot, st, h, g, sure, m: Quote.measure(g), pick: null }; tab = 'design'; const done = stage.show(h.spec, h.points, false, !sure);
       await new Promise(r => setTimeout(r, calm ? 0 : 3100)); if (me !== turn) return; document.title = `${line} roof price, ${C.name}`; $('#where span').textContent = line; shown = 0; dock(); view('result'); headline(1500); room(); await done;
     } catch (e) { clearTimeout(late); clearTimeout(later); if (me === turn) { history.replaceState(null, '', location.pathname); home(e instanceof TypeError ? 'You seem to be offline. Check your connection and try again.' : e.message); } }
   }
@@ -56,7 +56,7 @@
     const step = t => { if (id !== roll) return; const k = Math.min(1, (t - t0) / ms); stage.big(usd(hundred(from + (to - from) * (1 - Math.pow(1 - k, 4))))); if (k < 1) requestAnimationFrame(step); }; step(t0);
   }
   function dock() {
-    const { h, m, sure } = now, T = [['design', 'Design'], ['measure', 'Measurements'], ...(h.many ? [] : [['price', 'Price']])], off = `<button class="go" data-act="book">Book a free roof check</button>`; let left = '', top = '';
+    const { h, m, sure } = now, T = [['design', 'Design'], ['measure', 'Measurements'], ...(h.many ? [] : [['price', 'Price']])], off = `<button class="go" data-act="book"${now.booked ? ' disabled' : ''}>${now.booked ? 'Roof check requested' : 'Book a free roof check'}</button>`; let left = '', top = '';
     if (!sure) left = `<p class="note left">${h.points && h.many ? `This is the real laser scan of the building${h.year ? `, made in ${h.year}` : ''}.` : h.points ? (WHY[h.test?.why] || WHY.fit)[1].replace('{y}', h.year ? `, made in ${h.year}` : '') : 'There is nothing to measure from yet.'} We'll measure it at a free roof check.</p>`;
     else if (tab === 'design') left = `<div class="left"><p class="cname">${color.name}</p><div class="sw" role="radiogroup" aria-label="Shingle color">${C.colors.map((c, i) => `<button role="radio" aria-label="${c.name}" aria-checked="${c === color}" data-color="${i}" style="--d:${c.tones[0]};--c:${c.tones[1]};--l:${c.tones[2]}"></button>`).join('')}</div></div>`;
     else if (tab === 'price') { const base = cost(C.shingles[0]).total; left = `<div class="left opts" role="radiogroup" aria-label="Shingle type">${C.shingles.map((s, i) => `<button role="radio" aria-checked="${s === shingle}" data-kind="${i}"><b>${s.name}</b><span>${i ? '+' + usd(hundred(cost(s).total) - hundred(base)) : 'Included'}</span></button>`).join('')}<button class="more" data-act="lines">See every line</button></div>`; }
@@ -85,11 +85,32 @@
     else if (d.kind) { shingle = C.shingles[d.kind]; mark('[data-kind]', b); layers(); headline(700); }
     else if (d.pick) { now.pick = now.pick === d.pick ? null : d.pick; document.querySelectorAll('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x.dataset.pick === now.pick)); stage.pick(now.pick ? { edge: now.pick } : null); }
     else if (d.act === 'lines') lines();
-    else if (d.act === 'cancel') { dock(); room(); $('[data-act=book]').focus(); }
-    else if (d.act === 'book') { $('#dock').innerHTML = `<form id="book"><input id="b-name" aria-label="Your name" placeholder="Your name" autocomplete="name" required><input type="tel" aria-label="Phone number" placeholder="Phone number" autocomplete="tel" required><button class="go">Ask for a visit</button><button type="button" class="no" data-act="cancel">Cancel</button></form>`; $('#b-name').focus(); room(); }
+    else if (d.act === 'book') ask4visit();
   });
-  $('#dock').addEventListener('keydown', e => { if (e.key === 'Escape' && $('#book')) { dock(); room(); $('[data-act=book]').focus(); return; } if (!/^Arrow(Left|Right)$/.test(e.key) || !e.target.matches('[role=tab],[role=radio]')) return; const role = e.target.getAttribute('role'), L = [...e.target.parentElement.querySelectorAll(`[role=${role}]`)], n = L[(L.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length]; n.focus(); n.click(); e.preventDefault(); });
-  $('#dock').addEventListener('submit', e => { e.preventDefault(); dock(); $('.go').outerHTML = '<p id="sent" tabindex="-1">This is a demo, so nothing was sent.</p>'; $('#sent').focus(); room(); });
+  $('#dock').addEventListener('keydown', e => { if (!/^Arrow(Left|Right)$/.test(e.key) || !e.target.matches('[role=tab],[role=radio]')) return; const role = e.target.getAttribute('role'), L = [...e.target.parentElement.querySelectorAll(`[role=${role}]`)], n = L[(L.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length]; n.focus(); n.click(); e.preventDefault(); });
+/* ---------- booking a roof check: who to call, sent with the house and the price on screen ---------- */
+  function ask4visit() {
+    const d = $('#visit'), pick = (n, label, O) => `<label>${label}<select name="${n}">${O.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`, line = $('#where span').textContent;
+    d.innerHTML = `<form id="book"><h2>Book a free roof check</h2><p>For ${esc(line)}. A roofer will call you to set a time.</p>
+      <label>Name<input name="name" autocomplete="name" maxlength="80" required></label><label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="30" required></label>
+      <label class="wide">Email (optional)<input name="email" type="email" autocomplete="email" maxlength="120"></label>
+      ${pick('reason', 'Reason', [['', 'Choose one'], ['leak', 'It leaks'], ['storm', 'Storm damage'], ['old', "It's getting old"], ['price', 'Just comparing prices'], ['other', 'Something else']])}${pick('when', 'Best time to call', [['any', 'Any time'], ['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening']])}
+      <input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><p class="wide bad" role="alert" hidden></p>
+      <button class="go wide">Book my roof check</button><button type="button" class="no wide" data-act="cancel">Cancel</button><p class="wide fine">We send the roofer what you type here, your address, and the measurements and price you saw.</p></form>`;
+    const f = $('#book'), id = Array.from(crypto.getRandomValues(new Uint8Array(10)), x => x.toString(16).padStart(2, '0')).join(''), me = now;
+    f.querySelector('.no').onclick = () => d.close(); d.onclick = e => { if (e.target === d && !f.name.value && !f.phone.value) d.close(); }; d.onclose = () => { d.innerHTML = ''; $('[data-act=book]')?.focus(); };
+    f.onsubmit = async e => {
+      e.preventDefault(); const b = f.querySelector('.go'), bad = f.querySelector('.bad'), v = Object.fromEntries(new FormData(f)), p = me.h.many ? null : cost(), h = me.h; if (b.disabled) return;
+      bad.hidden = true; if (v.phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) { bad.textContent = 'Please check the phone number. It needs 10 digits.'; bad.hidden = false; return f.phone.focus(); }
+      b.disabled = true; b.textContent = 'Sending';
+      const quote = p && { total: me.sure ? hundred(p.total) : null, low: hundred(p.low), high: hundred(p.high), squares: +me.m.sq.toFixed(2), square: me.sure ? Math.round(p.square) : null, shingle: shingle.id, color: color.id };
+      const post = () => fetch('api/book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...v, id, addr: me.addr, quote, house: { how: h.how, sq: h.sq, range: h.range, year: h.year, test: h.test, at: me.spot, spec: h.spec } }) });
+      let err; try { let r = await post(); if (r.status >= 500) r = await post(); if (!r.ok) err = r.status === 429 ? 'That was a lot of tries. Please wait ten minutes and try again.' : (await r.json().catch(() => ({}))).err || 'Your request did not go through. Please try again.'; } catch { err = 'You seem to be offline. Check your connection and try again.'; }
+      if (now !== me || !f.isConnected) return; if (err) { bad.textContent = err; bad.hidden = false; b.disabled = false; b.textContent = 'Book my roof check'; return; }
+      me.booked = true; f.innerHTML = `<h2 id="sent" tabindex="-1">Request sent</h2><p>A roofer will call ${esc(v.phone.trim())} to set a time for ${esc(line)}. They already have your measurements${p ? ' and the price you saw' : ''}.</p><button type="button" class="go wide">Done</button>`; f.querySelector('.go').onclick = () => d.close(); f.onsubmit = e => e.preventDefault(); $('#sent').focus(); dock(); room();
+    };
+    d.showModal(); d.scrollTop = 0;
+  }
   $('#ask').addEventListener('submit', e => { e.preventDefault(); go($('#addr').value); });
   $('#addr').addEventListener('input', e => { if (e.detail === 'picked') $('#ask').requestSubmit(); else $('#oops').hidden = true; });
   $('#addr').addEventListener('focus', () => body.classList.add('typing')); $('#addr').addEventListener('blur', () => setTimeout(() => document.activeElement !== $('#addr') && body.classList.remove('typing'), 120));

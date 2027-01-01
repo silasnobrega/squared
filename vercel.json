@@ -5,6 +5,7 @@
   "outputDirectory": "public",
   "regions": ["pdx1"],
   "functions": {
-    "api/quote.py": { "maxDuration": 120, "excludeFiles": "{public,tools,web,node_modules}/**" }
+    "api/quote.py": { "maxDuration": 120, "excludeFiles": "{public,tools,web,node_modules}/**" },
+    "api/book.js": { "maxDuration": 20, "includeFiles": "public/sample.json" }
   }
 }

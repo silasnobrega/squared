@@ -21,8 +21,8 @@ window.COMPANY = {
   ],
   /* each color is three tones, dark to light, the way real shingles are blended. The middle one is the button. */
   colors: [
-    { name: 'Charcoal', tones: ['#222427', '#383b40', '#585c62'] }, { name: 'Weathered wood', tones: ['#41382e', '#645544', '#877762'] }, { name: 'Pewter', tones: ['#62666a', '#85898c', '#a5a8aa'] },
-    { name: 'Harbor blue', tones: ['#27353f', '#3d5163', '#5d7488'] }, { name: 'Forest', tones: ['#232e27', '#36483c', '#52665a'] }, { name: 'Brick red', tones: ['#42201a', '#6b3026', '#8e4a3c'] },
+    { id: 'charcoal', name: 'Charcoal', tones: ['#222427', '#383b40', '#585c62'] }, { id: 'weathered', name: 'Weathered wood', tones: ['#41382e', '#645544', '#877762'] }, { id: 'pewter', name: 'Pewter', tones: ['#62666a', '#85898c', '#a5a8aa'] },
+    { id: 'harbor', name: 'Harbor blue', tones: ['#27353f', '#3d5163', '#5d7488'] }, { id: 'forest', name: 'Forest', tones: ['#232e27', '#36483c', '#52665a'] }, { id: 'brick', name: 'Brick red', tones: ['#42201a', '#6b3026', '#8e4a3c'] },
   ],
   /* US average prices. Each is multiplied by the state's number in `states`. */
   tearOff: 65,       // per square: take off one old layer and haul it away
