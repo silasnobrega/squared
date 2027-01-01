@@ -1,6 +1,6 @@
 # Squared instant quote
 
-A homeowner types an address, sees their own house in 3D, picks a shingle color, and gets a roof price with the measurements behind it. Fernhollow Roofing and its prices are made up.
+A homeowner types an address, sees their own house in 3D, picks a shingle color, and gets a roof price with the measurements behind it. The prices are made up.
 
 - **Change the company, prices, colors or shingles:** `public/prices.js`.
 - **The page:** `public/`. `quote.js` turns measurements into a price, `stage.js` draws the house, `places.js` and `ad/` suggest addresses.

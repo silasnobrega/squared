@@ -62,7 +62,7 @@
     else if (d.act === 'book') { body.classList.add('form'); $('#act').innerHTML = `<form id="book"><input id="b-name" aria-label="Your name" placeholder="Your name" autocomplete="name" required><input type="tel" aria-label="Phone number" placeholder="Phone number" autocomplete="tel" required><button class="go">Ask for a visit</button></form>`; $('#b-name').focus(); }
   });
   $('#result').addEventListener('keydown', e => { if (!/^Arrow(Left|Right)$/.test(e.key) || !e.target.matches('[role=tab],[role=radio]')) return; const L = [...e.target.parentElement.querySelectorAll(`[role=${e.target.getAttribute('role')}]`)], n = L[(L.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length]; n.focus(); n.click(); e.preventDefault(); });
-  $('#result').addEventListener('submit', e => { e.preventDefault(); body.classList.remove('form'); $('#act').innerHTML = `<p id="sent" tabindex="-1" style="outline:0">This is a demo and ${esc(C.name)} isn't a real company, so nothing was sent.</p>`; $('#sent').focus(); });
+  $('#result').addEventListener('submit', e => { e.preventDefault(); body.classList.remove('form'); $('#act').innerHTML = `<p id="sent" tabindex="-1" style="outline:0">This is a demo, so nothing was sent.</p>`; $('#sent').focus(); });
   $('#ask').addEventListener('submit', e => { e.preventDefault(); go($('#addr').value); });
   $('#addr').addEventListener('input', e => { if (e.detail === 'picked') $('#ask').requestSubmit(); else $('#oops').hidden = true; });
   $('#addr').addEventListener('focus', () => body.classList.add('typing')); $('#addr').addEventListener('blur', () => setTimeout(() => document.activeElement !== $('#addr') && body.classList.remove('typing'), 120));

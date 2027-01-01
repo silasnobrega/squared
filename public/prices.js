@@ -1,6 +1,6 @@
-/* Everything about the company and what it charges. Change these numbers and every quote follows. The company and its prices are made up. */
+/* Everything about the company and what it charges. Change these numbers and every quote follows. The prices are made up. */
 window.COMPANY = {
-  name: 'Fernhollow Roofing',
+  name: 'Squared',
   shingles: [
     { id: 'arch', name: 'Architectural', about: 'The standard choice', square: 330 },
     { id: 'impact', name: 'Impact rated', about: 'Thicker, made for hail', square: 425 },
