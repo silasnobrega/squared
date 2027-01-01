@@ -80,7 +80,7 @@
   }
   function layers() { // the price, as the roof coming apart
     const W = wide.matches, low = innerHeight < 500, R = cost().rows, sum = part => R.filter(r => r.part === part).reduce((a, r) => a + r.cost, 0), L = [[3, 'caps', 'Ridge and hip caps'], [2, 'shingles', W ? `${shingle.name} shingles` : 'New shingles'], [1, 'under', W ? 'Underlayment, ice shield and edge' : 'Underlayment']];
-    stage.layers([...L.map(([k, part, n]) => ({ k, v: sum(part), n })).filter(o => o.v), { k: 0, v: sum('off'), n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 33 : W ? 56 : innerHeight < 620 ? 33 : innerHeight < 640 ? 39 : 46 })));
+    stage.layers([...L.map(([k, part, n]) => ({ k, v: sum(part), n })).filter(o => o.v), { k: 0, v: sum('off'), n: W ? 'Old roof off, and the work' : 'Old roof and labor' }].map(o => ({ k: o.k, html: `<b>${usd(o.v)}</b><small>${o.n}</small>`, h: low ? 33 : W ? 56 : innerHeight < 620 ? 31 : innerHeight < 640 ? 39 : 46 })));
   }
   function show(t) { const was = tab; if (t === was) return; tab = t; now.pick = null; dock(); if (t === 'price') layers(); stage.view(t === 'measure' ? 'plan' : t === 'price' ? 'layers' : 'hero'); headline(); room(); $(`[data-tab=${t}]`).focus({ preventScroll: true }); }
   function lines() { // every line of the price, and where the numbers come from
