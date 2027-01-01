@@ -165,8 +165,13 @@ def scan(A,rot,th,F,k,x0,y0,g0,U,size,L,W):
     base=F['base'] if F else float(np.median(q[g,2])) if g.any() else float(q[:,2].min())
     for _ in range(k): x,y=-y,x
     x,y,z=x-x0,y-y0,q[:,2]-base-g0; near=(np.hypot(x-L/2,y-W/2)<size*1.05)&(z<120)&(z>-60); gh=np.median(z[near&g]) if (near&g).any() else 0
+    # neighbors' roofs and decks are not trees: smooth patches, or what the scan itself calls a building, go with the ground
+    i=np.where(near&~own&~g)[0]; slab=np.zeros(len(x),bool)
+    if len(i)>12:
+        from scipy.spatial import cKDTree
+        N=np.c_[x,y,z][i]; N=N[cKDTree(N).query(N,k=9)[1]]; c=N-N.mean(1,keepdims=True); slab[i]=(np.linalg.eigvalsh(np.einsum('nij,nik->njk',c,c)/9)[:,0]<.05)|(q[i,3]==6)
     R=np.random.default_rng(5); out=[]; n=[]
-    for m,most in((near&own&~g&(z>gh+5),6000),(near&~own&~g,12500),(near&g,5500)):
+    for m,most in((near&own&~g&(z>gh+5),6000),(near&~own&~g&~slab,12500),(near&(g|slab),5500)):
         i=np.where(m)[0]; i=R.permutation(i)[:most]; n.append(len(i)); out.append(np.c_[x[i],y[i],z[i]])
     P=np.round(np.vstack(out)*10).clip(-32000,32000).astype('<i2'); return dict(n=n,seen=int(near.sum()),xyz=base64.b64encode(P.tobytes()).decode())
 def trees(A,back,rot,th,F,L,W,size,g0,paved):
