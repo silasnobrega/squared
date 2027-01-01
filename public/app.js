@@ -22,35 +22,40 @@
   function say(t) { const e = $('#say'); if (e.textContent === t) return; e.textContent = t; e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); }
   function words(t) { $('#big').textContent = t; stage.big(t); }
   const quiet = () => history.replaceState(null, '', location.pathname);
-  async function home(msg) { const me = ++turn; now = null; say('Type your address. Get your price.'); view('start'); words('See your roof'); const o = $('#oops'); o.hidden = !msg; o.textContent = msg || ''; document.title = `${C.name}: see your roof, get your price`; const d = await sample; if (me === turn && d) { stage.show(d.spec, d.points, true); words('See your roof'); } }
+  async function home(msg) { const me = ++turn; now = null; say('Type your address. Get your price.'); view('start'); words('See your roof'); const o = $('#oops'); o.hidden = !msg; o.textContent = msg || ''; if (/try again/i.test(msg || '') && $('#addr').value) { const b = document.createElement('button'); b.textContent = 'Try again'; b.onclick = () => $('#ask').requestSubmit(); o.append(b); } document.title = `${C.name}: see your roof, get your price`; const d = await sample; if (me === turn && d) { stage.show(d.spec, d.points, true); words('See your roof'); } }
 
   const tell = (a, b = '') => { for (const [k, t] of [['#w1', a], ['#w2', b]]) { const e = $(k); if (e.textContent === t) continue; e.textContent = t; e.classList.remove('new'); void e.offsetWidth; e.classList.add('new'); } };
-  async function ask(q) { const r = await fetch('api/quote?' + new URLSearchParams({ ...q, v: 4 })), d = await r.json().catch(() => null); if (!d) throw Error('The quote did not load. Please try again.'); if (d.err) throw Error(d.err); return d; }
+  async function ask(q) { const r = await fetch('api/quote?' + new URLSearchParams({ ...q, v: 5 })), d = await r.json().catch(() => null); if (!d) throw Error('The quote did not load. Please try again.'); if (d.err) throw Error(d.err); return d; }
   async function go(addr) {
     addr = addr.trim(); if (!addr) return; const me = ++turn, line = addr.split(',')[0].replace(/\d+(ST|ND|RD|TH)\b|\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase()); document.activeElement?.blur(); $('#oops').hidden = true; say(''); view('work'); tell('Finding your house', line); $('#big').textContent = ''; stage.wait();
-    const late = setTimeout(() => me === turn && tell($('#w1').textContent, 'Still going. The first one takes longer.'), 9000);
+    const late = setTimeout(() => me === turn && tell($('#w1').textContent, 'Still going. The first one takes longer.'), 9000), later = setTimeout(() => me === turn && tell($('#w1').textContent, 'The scan for this area is slow to load. It can take about a minute.'), 20000);
     try {
       const { at } = await ask({ find: addr }); if (me !== turn) return; tell('Reading the laser scan', line);
-      const h = await ask({ house: addr, at: at.join() }); if (me !== turn) return; clearTimeout(late);
+      const h = await ask({ house: addr, at: at.join() }); if (me !== turn) return; clearTimeout(late); clearTimeout(later);
       const g = Roof.build(h.spec); h.spec.real.facets.forEach((f, i) => { f.area = g.facets[i].area; }); if (h.points) tell(`${num(h.points.seen)} laser points`, h.year ? `Your lot, scanned from the air in ${h.year}` : 'Your lot, scanned from the air'); else tell('Drawing your house');
       const sure = h.how === 'measured'; now = { addr, h, g, sure, m: Quote.measure(g), pick: null }; tab = 'design'; const done = stage.show(h.spec, h.points, false, !sure);
       await new Promise(r => setTimeout(r, calm ? 0 : 3100)); if (me !== turn) return; history.replaceState(null, '', '#' + encodeURIComponent(addr)); document.title = `${line} roof price, ${C.name}`; $('#where span').textContent = line; shown = 0; dock(); view('result'); headline(1500); room(); await done;
-    } catch (e) { clearTimeout(late); if (me === turn) { quiet(); home(e instanceof TypeError ? 'You seem to be offline. Check your connection and try again.' : e.message); } }
+    } catch (e) { clearTimeout(late); clearTimeout(later); if (me === turn) { quiet(); home(e instanceof TypeError ? 'You seem to be offline. Check your connection and try again.' : e.message); } }
   }
 
   /* ---------- the result ---------- */
   const PARTS = [['ridge', 'Ridges'], ['hip', 'Hips'], ['valley', 'Valleys'], ['eave', 'Eaves'], ['rake', 'Rakes'], ['step', 'Wall flashing']], cost = (s = shingle) => Quote.price(now.m, s, now.h.how);
+  const WHY = { // why a roof is not drawn: the line up top, then the note below the scan
+    which: ["We can't tell which building this address is", "This is the real laser scan of the closest building{y}. If it isn't yours, try the full address with the city and ZIP code."],
+    scan: ["The laser scan doesn't cover this whole house", "This is the part it reached{y}."],
+    scans: ["Two laser scans of this roof disagree", "The roof may have changed since the one shown here{y}."],
+    fit: ["We can't confirm the shape of this roof yet", "This is the real laser scan of your lot{y}. The roof we drew from it didn't match closely enough to show you."] };
   function headline(ms) { // the one big fact of each view
     const { h, m, sure } = now, p = cost(), q = h.test; roll++;
     if (h.many) { now.long = 12; say('This building is large and may hold several homes, so we can measure it but not price your part.'); if (tab !== 'measure') return words("Let's visit"); }
     if (tab === 'measure') { now.long = 11; say(q?.hit && !wide.matches ? `${Math.round(q.hit * 100)}% of ${num(q.n)} laser points we held back land within 10 inches.` : q?.hit ? `Tested on ${num(q.n)} laser points we held back. ${Math.round(q.hit * 100)}% landed within 10 inches${h.year ? `, on a ${h.year} scan` : ''}.` : 'Measured from a public laser scan.'); return words(`${num(m.area)} sq ft`); }
-    if (!sure) { now.long = 17; say("We can't confirm the shape of this roof yet, so this is a wide range."); return words(`${usd(p.low)} – ${usd(p.high)}`); }
+    if (!sure) { now.long = 17; say(`${h.points ? (WHY[q?.why] || WHY.fit)[0] : 'No laser scan covers this house yet'}, so this is a wide range.`); return words(`${usd(p.low)} – ${usd(p.high)}`); }
     now.long = 7; say(`Your new roof, installed. Most likely ${usd(p.low)} to ${usd(p.high)}.`); const to = hundred(p.total), from = shown || to * .55, id = roll, t0 = performance.now(); $('#big').textContent = usd(to); shown = to; if (!ms || calm) return stage.big(usd(to));
     const step = t => { if (id !== roll) return; const k = Math.min(1, (t - t0) / ms); stage.big(usd(hundred(from + (to - from) * (1 - Math.pow(1 - k, 4))))); if (k < 1) requestAnimationFrame(step); }; step(t0);
   }
   function dock() {
     const { h, m, sure } = now, T = [['design', 'Design'], ['measure', 'Measurements'], ...(h.many ? [] : [['price', 'Price']])], off = `<button class="go" data-act="book">Book a free roof check</button>`; let left = '', top = '';
-    if (!sure) left = `<p class="note left">${h.points && h.many ? `This is the real laser scan of the building${h.year ? `, made in ${h.year}` : ''}.` : h.points ? `This is the real laser scan of your lot${h.year ? `, made in ${h.year}` : ''}. The roof we drew from it didn't match closely enough to show you.` : 'No laser scan covers this house yet, so there is nothing to measure from.'} We'll measure it at a free roof check.</p>`;
+    if (!sure) left = `<p class="note left">${h.points && h.many ? `This is the real laser scan of the building${h.year ? `, made in ${h.year}` : ''}.` : h.points ? (WHY[h.test?.why] || WHY.fit)[1].replace('{y}', h.year ? `, made in ${h.year}` : '') : 'There is nothing to measure from yet.'} We'll measure it at a free roof check.</p>`;
     else if (tab === 'design') left = `<div class="left"><p class="cname">${color.name}</p><div class="sw" role="radiogroup" aria-label="Shingle color">${C.colors.map((c, i) => `<button role="radio" aria-label="${c.name}" aria-checked="${c === color}" data-color="${i}" style="--d:${c.tones[0]};--c:${c.tones[1]};--l:${c.tones[2]}"></button>`).join('')}</div></div>`;
     else if (tab === 'price') { const base = cost(C.shingles[0]).total; left = `<div class="left opts" role="radiogroup" aria-label="Shingle type">${C.shingles.map((s, i) => `<button role="radio" aria-checked="${s === shingle}" data-kind="${i}"><b>${s.name}</b><span>${i ? '+' + usd(hundred(cost(s).total) - hundred(base)) : 'Included'}</span></button>`).join('')}</div>`; }
     else { top = `<ul class="spec"><li><div><b>${m.pitch < 1 ? 'Flat' : m.pitch + '/12'}</b><small>Main slope</small></div></li>${PARTS.filter(([k]) => m[k] >= 3).map(([k, n]) => `<li><button aria-pressed="false" data-pick="${k}"><b>${num(m[k])} ft</b><small>${n}</small></button></li>`).join('')}</ul>`; left = '<span class="left"></span>'; }
