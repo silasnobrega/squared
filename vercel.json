@@ -6,6 +6,24 @@
   "regions": ["pdx1"],
   "functions": {
     "api/quote.py": { "maxDuration": 120, "excludeFiles": "{public,tools,web,node_modules}/**" },
-    "api/book.js": { "maxDuration": 20, "includeFiles": "public/sample.json" }
-  }
+    "api/book.js": { "maxDuration": 20, "includeFiles": "public/sample.json" },
+    "api/crm.js": { "maxDuration": 20 },
+    "api/card.js": { "maxDuration": 20 }
+  },
+  "redirects": [
+    {"source": "/roofers", "destination": "/roofers/", "permanent": false},
+    {"source": "/supplements", "destination": "/supplements/", "permanent": false},
+    {"source": "/demo", "destination": "/demo/", "permanent": false},
+    {"source": "/desk", "destination": "/desk/", "permanent": false},
+    {"source": "/card", "destination": "/card/", "permanent": false},
+    {"source": "/crm", "destination": "/crm/", "permanent": false}
+  ],
+  "rewrites": [
+    {"source": "/c/:key", "destination": "/c/index.html"}
+  ],
+  "headers": [
+    {"source": "/crm/(.*)", "headers": [{"key": "X-Robots-Tag", "value": "noindex, nofollow"}, {"key": "X-Frame-Options", "value": "DENY"}, {"key": "Referrer-Policy", "value": "same-origin"}, {"key": "Permissions-Policy", "value": "camera=(self), microphone=(), geolocation=()"}]},
+    {"source": "/c/(.*)", "headers": [{"key": "X-Robots-Tag", "value": "noindex, nofollow"}, {"key": "X-Frame-Options", "value": "DENY"}, {"key": "Referrer-Policy", "value": "same-origin"}, {"key": "Permissions-Policy", "value": "camera=(self), microphone=(), geolocation=()"}]},
+    {"source": "/(roofers|supplements)/(f|img)/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=604800"}]}
+  ]
 }
