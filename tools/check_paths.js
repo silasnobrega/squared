@@ -43,6 +43,7 @@ const good = { ...S, how: 'measured', test: { hit: .95, n: 200 }, year: 2020, sq
   };
   const todo = Object.entries(P).filter(([n]) => !process.argv[3] || n.includes(process.argv[3])), run = async () => { while (todo.length) { const [name, [f, want]] = todo.shift(), p = await open(); let off = ['did not finish'], got; ran++;
     try { await f(p); for (let i = 0; i < 90; i++) { got = await state(p); off = Object.entries(want).filter(([k, v]) => v !== undefined && !(typeof v === 'number' ? Math.abs(got[k] - v) < .02 : got[k] === v)).map(([k, v]) => `${k} is ${got[k]}, not ${v}`); if (!off.length && !got.playing.length) break; await wait(p, 250); } } catch (e) { off = [e.message.split('\n')[0]]; }
+    if (got && !(got.gap > 0)) off.push(`the house covers the words by ${Math.round(-got.gap)} pixels`);
     off.push(...p.errs); if (off.length) bad++; console.log(off.length ? 'BAD' : 'ok ', name, off.join('; ')); await p.context().close(); } };
   await Promise.all([run(), run(), run(), run()]); console.log(`${ran - bad} of ${ran} paths are clean`); await b.close(); process.exit(bad ? 1 : 0);
 })();
